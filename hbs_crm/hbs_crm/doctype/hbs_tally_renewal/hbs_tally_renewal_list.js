@@ -472,8 +472,13 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 							</button>
 						</div>
 					`;
-					listview.page.main.prepend(banner_html);
-					listview.page.main.find(".btn-filter-overdue").on("click", function () {
+					let $expiring = listview.page.main.find(".renewal-expiring-soon-banner");
+					if ($expiring.length) {
+						$expiring.before(banner_html);
+					} else {
+						listview.page.main.prepend(banner_html);
+					}
+					listview.page.main.find(".btn-filter-overdue").off("click").on("click", function () {
 						let clear_promise = listview.filter_area.clear(false, false);
 						let p = (clear_promise && clear_promise.then) ? clear_promise : Promise.resolve();
 						p.then(() => {
@@ -482,6 +487,54 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 								["Hbs Tally Renewal", "crm_status", "=", "PENDING"],
 								["Hbs Tally Renewal", "last_remarks_date", "<=", r.message.cutoff_date],
 								["Hbs Tally Renewal", "acc_expiry_date", "<=", expiry_cutoff]
+							];
+							if (!r.message.is_admin_or_manager) {
+								filters.push(["Hbs Tally Renewal", "crm_ex_1", "=", frappe.session.user]);
+							}
+							return listview.filter_area.add(filters);
+						}).then(() => {
+							lock_followup_filter_tag();
+						});
+					});
+				}
+			}
+		});
+
+		// Expiring soon alert banner (next 7 days)
+		frappe.call({
+			method: "hbs_crm.hbs_crm.doctype.hbs_tally_renewal.hbs_tally_renewal.get_expiring_soon_renewal_summary",
+			callback: function (r) {
+				if (r && r.message && r.message.count > 0) {
+					listview.page.main.find(".renewal-expiring-soon-banner").remove();
+					let renewal_text = r.message.is_admin_or_manager
+						? `<b>${r.message.count}</b> renewal(s) are expiring in the next 7 days (${r.message.start_date} to ${r.message.end_date}).`
+						: `<b>${r.message.count}</b> of your assigned renewal(s) are expiring in the next 7 days (${r.message.start_date} to ${r.message.end_date}).`;
+
+					let banner_html = `
+						<div class="renewal-expiring-soon-banner" style="display: flex; align-items: center; justify-content: space-between; margin: 4px 15px 8px 15px; padding: 9px 14px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; font-size: 13px; color: #1e40af;">
+							<div style="display: flex; align-items: center; gap: 8px;">
+								<span style="font-size: 15px;">⏰</span>
+								<span><b>Upcoming Expiry:</b> ${renewal_text}</span>
+							</div>
+							<button class="btn btn-xs btn-primary btn-filter-expiring-soon" style="font-weight: 600; cursor: pointer; border-radius: 4px; background-color: #2563eb; border-color: #1d4ed8;">
+								📅 View 7-Day Expiring
+							</button>
+						</div>
+					`;
+					let $overdue = listview.page.main.find(".renewal-overdue-banner");
+					if ($overdue.length) {
+						$overdue.after(banner_html);
+					} else {
+						listview.page.main.prepend(banner_html);
+					}
+					listview.page.main.find(".btn-filter-expiring-soon").off("click").on("click", function () {
+						let clear_promise = listview.filter_area.clear(false, false);
+						let p = (clear_promise && clear_promise.then) ? clear_promise : Promise.resolve();
+						p.then(() => {
+							let filters = [
+								["Hbs Tally Renewal", "acc_expiry_date", ">=", r.message.start_date],
+								["Hbs Tally Renewal", "acc_expiry_date", "<=", r.message.end_date],
+								["Hbs Tally Renewal", "crm_status", "!=", "Sold"]
 							];
 							if (!r.message.is_admin_or_manager) {
 								filters.push(["Hbs Tally Renewal", "crm_ex_1", "=", frappe.session.user]);
@@ -1329,6 +1382,36 @@ function open_owner_bulk_edit_dialog(listview) {
 				default: single_doc ? single_doc.last_remark : undefined
 			},
 			{
+				fieldname: "sec_assignment",
+				fieldtype: "Section Break",
+				label: __("Executive Assignment & Data Transfer")
+			},
+			{
+				label: __("Executive 1"),
+				fieldname: "crm_ex_1",
+				fieldtype: "Link",
+				options: "User",
+				default: single_doc ? single_doc.crm_ex_1 : undefined
+			},
+			{
+				label: __("Data Transfer Date"),
+				fieldname: "data_transfer_date",
+				fieldtype: "Date",
+				default: single_doc ? single_doc.data_transfer_date : undefined,
+				description: __("Date when records are allocated / transferred to the executive.")
+			},
+			{
+				fieldname: "col_assign_2",
+				fieldtype: "Column Break"
+			},
+			{
+				label: __("Executive 2 (Optional)"),
+				fieldname: "crm_executive",
+				fieldtype: "Link",
+				options: "User",
+				default: single_doc ? single_doc.crm_executive : undefined
+			},
+			{
 				fieldname: "sec_quote",
 				fieldtype: "Section Break",
 				label: __("Quotation")
@@ -1362,7 +1445,7 @@ function open_owner_bulk_edit_dialog(listview) {
 		primary_action_label: __("Update Records"),
 		primary_action(values) {
 			let fields_to_update = {};
-			["crm_status", "crm_stage", "crm_ref", "follow_up_date", "last_remarks_date", "last_remark"].forEach(f => {
+			["crm_status", "crm_stage", "crm_ref", "follow_up_date", "last_remarks_date", "last_remark", "crm_ex_1", "crm_executive", "data_transfer_date"].forEach(f => {
 				if (values[f] !== undefined && values[f] !== null && String(values[f]).trim() !== "") {
 					fields_to_update[f] = values[f];
 				}

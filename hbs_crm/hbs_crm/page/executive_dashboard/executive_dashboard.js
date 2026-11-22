@@ -246,6 +246,39 @@ class HbsExecutiveDashboard {
 						</div>
 					</div>
 
+					<!-- 2B. MONTHLY ALLOCATED TSS WORKING -->
+					<div class="ed-kpi-card">
+						<div class="ed-kpi-header">
+							<div class="ed-kpi-title-block">
+								<span class="ed-kpi-title"><i class="fa fa-tasks text-info"></i> ${__('Monthly Allocated TSS Working')}</span>
+								<span class="ed-kpi-subtitle">${__('Transferred cohort tracking: progress, overdue & closures')}</span>
+							</div>
+							<span class="ed-kpi-chip chip-indigo">${__('ALLOCATED TSS')}</span>
+						</div>
+						<div class="ed-kpi-body">
+							<div class="ed-stat-box" data-drill="transferred_tss_all" title="Click to view all transferred renewals in selected period">
+								<div class="ed-stat-val val-generated" id="kpi-transferred-tss-total">0</div>
+								<div class="ed-stat-label">${__('Transferred')}</div>
+							</div>
+							<div class="ed-stat-box" data-drill="transferred_tss_pending" title="Click to view pending allocated renewals">
+								<div class="ed-stat-val val-pending" id="kpi-transferred-tss-pending">0</div>
+								<div class="ed-stat-label">${__('Pending')}</div>
+							</div>
+							<div class="ed-stat-box" data-drill="transferred_tss_overdue" title="Click to view overdue allocated follow-ups">
+								<div class="ed-stat-val val-overdue" id="kpi-transferred-tss-overdue">0</div>
+								<div class="ed-stat-label">${__('Overdue')}</div>
+							</div>
+							<div class="ed-stat-box" data-drill="transferred_tss_won" title="Click to view won/sold allocated renewals">
+								<div class="ed-stat-val val-won" id="kpi-transferred-tss-won">0</div>
+								<div class="ed-stat-label">${__('Won / Sold')}</div>
+							</div>
+							<div class="ed-stat-box" data-drill="transferred_tss_lost" title="Click to view lost allocated renewals">
+								<div class="ed-stat-val val-lost" id="kpi-transferred-tss-lost">0</div>
+								<div class="ed-stat-label">${__('Lost')}</div>
+							</div>
+						</div>
+					</div>
+
 					<!-- 3. BILLING & INCENTIVES -->
 					<div class="ed-kpi-card">
 						<div class="ed-kpi-header">
@@ -599,6 +632,13 @@ class HbsExecutiveDashboard {
 		$('#kpi-tss-overdue').text(t.overdue || 0);
 		$('#kpi-tss-won').text(t.won || 0);
 		$('#kpi-tss-lost').text(t.lost || 0);
+
+		const at = this.data.transferred_tss || {};
+		$('#kpi-transferred-tss-total').text(at.transferred || 0);
+		$('#kpi-transferred-tss-pending').text(at.pending || 0);
+		$('#kpi-transferred-tss-overdue').text(at.overdue || 0);
+		$('#kpi-transferred-tss-won').text(at.won || 0);
+		$('#kpi-transferred-tss-lost').text(at.lost || 0);
 
 		const s = this.data.sales || {};
 		$('#kpi-billing-total').text(this.formatINR(s.total_billing));
@@ -1030,7 +1070,7 @@ class HbsExecutiveDashboard {
 								<th class="text-right" style="width:85px;">${__('New Leads')}</th>
 								<th class="text-right" style="width:85px;">${__('Follow-ups')}</th>
 								<th class="text-right" style="width:75px;">${__('Won')}</th>
-								<th class="text-right" style="width:85px;">${__('Visits')}</th>
+								<th class="text-center" style="width:115px;" title="${__('Support Tickets: Created / Worked')}">${__('Tickets (C / W)')}</th>
 								<th class="text-center" style="width:120px;">${__('First Action')}</th>
 								<th class="text-center" style="width:120px;">${__('Last Action')}</th>
 								<th class="text-center" style="width:130px;">${__('Activity Sheet')}</th>
@@ -1057,7 +1097,11 @@ class HbsExecutiveDashboard {
 									<td class="text-right ${s.new_leads > 0 ? 'text-success font-weight-bold' : 'text-muted'}">${s.new_leads || 0}</td>
 									<td class="text-right">${s.followups}</td>
 									<td class="text-right ${s.deals_won > 0 ? 'text-success font-weight-bold' : 'text-muted'}">${s.deals_won}</td>
-									<td class="text-right ${s.visits_done > 0 ? 'text-info font-weight-bold' : 'text-muted'}">${s.visits_done}</td>
+									<td class="text-center" title="${s.tickets_created || 0} ${__('Created')}, ${s.tickets_worked || 0} ${__('Worked')}">
+										<span class="${(s.tickets_created || 0) > 0 ? 'text-primary font-weight-bold' : 'text-muted'}" title="${__('Tickets Created')}">${s.tickets_created || 0}</span>
+										<span class="text-muted mx-1">/</span>
+										<span class="${(s.tickets_worked || 0) > 0 ? 'text-info font-weight-bold' : 'text-muted'}" title="${__('Tickets Worked')}">${s.tickets_worked || 0}</span>
+									</td>
 									<td class="text-center text-muted font-weight-bold">${me.formatTime(s.first_time)}</td>
 									<td class="text-center text-muted font-weight-bold">${me.formatTime(s.last_time)}</td>
 									<td class="text-center">
@@ -1587,6 +1631,11 @@ class HbsExecutiveDashboard {
 			'tss_overdue': { title: 'Overdue Renewal Follow-ups', icon: 'fa fa-exclamation-circle', tag: 'SUBSCRIPTIONS', color: '#ef4444' },
 			'tss_won': { title: 'Renewed & Sold TSS Licenses', icon: 'fa fa-trophy', tag: 'SUBSCRIPTIONS', color: '#10b981' },
 			'tss_lost': { title: 'Lost TSS Subscriptions', icon: 'fa fa-ban', tag: 'SUBSCRIPTIONS', color: '#64748b' },
+			'transferred_tss_all': { title: 'Monthly Allocated TSS Working (All)', icon: 'fa fa-tasks', tag: 'ALLOCATED TSS', color: '#6366f1' },
+			'transferred_tss_pending': { title: 'Allocated TSS - Pending', icon: 'fa fa-clock-o', tag: 'ALLOCATED TSS', color: '#f59e0b' },
+			'transferred_tss_overdue': { title: 'Allocated TSS - Overdue (10+ Days Inactive)', icon: 'fa fa-exclamation-circle', tag: 'ALLOCATED TSS', color: '#ef4444' },
+			'transferred_tss_won': { title: 'Allocated TSS - Won / Sold', icon: 'fa fa-trophy', tag: 'ALLOCATED TSS', color: '#10b981' },
+			'transferred_tss_lost': { title: 'Allocated TSS - Lost', icon: 'fa fa-ban', tag: 'ALLOCATED TSS', color: '#64748b' },
 			'sales_all': { title: 'Sales Billing Transactions', icon: 'fa fa-line-chart', tag: 'REVENUE & COMM', color: '#10b981' },
 			'sales_billing': { title: 'Total Sales Billing', icon: 'fa fa-line-chart', tag: 'REVENUE & COMM', color: '#10b981' },
 			'sales_credit': { title: 'Credit Notes Issued', icon: 'fa fa-undo', tag: 'REVENUE & COMM', color: '#f97316' },

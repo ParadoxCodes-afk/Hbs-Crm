@@ -220,7 +220,7 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 	lead_res = frappe.db.sql(f"""
 		SELECT
 			COUNT(CASE WHEN LOWER(status) IN ('open', 'pending', 'in progress', 'follow up', 'contacted', 'draft', 'new') THEN 1 END) as pending,
-			COUNT(CASE WHEN follow_up_date <= DATE_SUB(CURDATE(), INTERVAL 10 DAY) AND LOWER(status) NOT IN ('won', 'lost', 'cancelled', 'closed') THEN 1 END) as overdue,
+			COUNT(CASE WHEN DATE_ADD(follow_up_date, INTERVAL 10 DAY) < CURDATE() AND LOWER(status) NOT IN ('won', 'lost', 'cancelled', 'closed') THEN 1 END) as overdue,
 			COUNT(CASE WHEN DATE(creation) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as generated,
 			COUNT(CASE WHEN LOWER(status) = 'won' AND DATE(COALESCE(modified, creation)) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as won,
 			COUNT(CASE WHEN LOWER(status) = 'lost' AND DATE(COALESCE(modified, creation)) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as lost,
@@ -246,7 +246,7 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 	tss_res = frappe.db.sql(f"""
 		SELECT
 			COUNT(CASE WHEN COALESCE(LOWER(crm_status), '') IN ('', 'open', 'pending', 'follow up', 'in progress', 'new') AND COALESCE(portal_expiry_date, acc_expiry_date) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as pending,
-			COUNT(CASE WHEN follow_up_date <= DATE_SUB(CURDATE(), INTERVAL 10 DAY) AND LOWER(crm_status) NOT IN ('won', 'renewed', 'closed', 'lost', 'sold', 'closed - won', 'closed - lost') THEN 1 END) as overdue,
+			COUNT(CASE WHEN DATE_ADD(follow_up_date, INTERVAL 10 DAY) < CURDATE() AND LOWER(crm_status) NOT IN ('won', 'renewed', 'closed', 'lost', 'sold', 'closed - won', 'closed - lost') THEN 1 END) as overdue,
 			COUNT(CASE WHEN LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold') AND COALESCE(portal_expiry_date, acc_expiry_date) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as won,
 			COUNT(CASE WHEN LOWER(crm_status) IN ('lost', 'not interested', 'closed - lost') AND COALESCE(portal_expiry_date, acc_expiry_date) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as lost
 		FROM `tabHbs Tally Renewal`
@@ -254,6 +254,34 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 	""", tss_params, as_dict=True)
 	tss_data = tss_res[0] if tss_res else {
 		"pending": 0, "overdue": 0, "won": 0, "lost": 0
+	}
+
+	# -------------------------------------------------------------
+	# 2B. MONTHLY ALLOCATED TSS WORKING SUMMARY (Data Transfer Cohort)
+	# -------------------------------------------------------------
+	at_conds = [
+		"data_transfer_date BETWEEN %(from_date)s AND %(to_date)s",
+		"COALESCE(isdeleted, 0) = 0"
+	]
+	at_params = {"from_date": from_dt, "to_date": to_dt}
+
+	if target_execs:
+		at_conds.append("(crm_ex_1 IN %(aliases)s OR crm_executive IN %(aliases)s)")
+		at_params["aliases"] = tuple(exec_aliases)
+
+	at_where = " AND ".join(at_conds)
+	at_res = frappe.db.sql(f"""
+		SELECT
+			COUNT(1) as transferred,
+			COUNT(CASE WHEN COALESCE(LOWER(crm_status), '') IN ('', 'open', 'pending', 'follow up', 'in progress', 'new') THEN 1 END) as pending,
+			COUNT(CASE WHEN DATE_ADD(follow_up_date, INTERVAL 10 DAY) < CURDATE() AND LOWER(crm_status) NOT IN ('won', 'renewed', 'closed', 'lost', 'sold', 'closed - won', 'closed - lost') THEN 1 END) as overdue,
+			COUNT(CASE WHEN LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold') THEN 1 END) as won,
+			COUNT(CASE WHEN LOWER(crm_status) IN ('lost', 'not interested', 'closed - lost') THEN 1 END) as lost
+		FROM `tabHbs Tally Renewal`
+		WHERE {at_where}
+	""", at_params, as_dict=True)
+	transferred_tss_data = at_res[0] if at_res else {
+		"transferred": 0, "pending": 0, "overdue": 0, "won": 0, "lost": 0
 	}
 
 	# -------------------------------------------------------------
@@ -269,8 +297,8 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 		sales_where = " AND ".join(sales_conds)
 		sales_res = frappe.db.sql(f"""
 			SELECT
-				COALESCE(SUM(CASE WHEN voucher_type != 'Credit Note' THEN amount ELSE 0 END), 0) as total_billing,
-				COALESCE(SUM(CASE WHEN voucher_type = 'Credit Note' THEN amount ELSE 0 END), 0) as credit_note,
+				COALESCE(SUM(CASE WHEN voucher_type != 'Credit Note' THEN actual_amt ELSE 0 END), 0) as total_billing,
+				COALESCE(SUM(CASE WHEN voucher_type = 'Credit Note' THEN actual_amt ELSE 0 END), 0) as credit_note,
 				COALESCE(SUM(incentive), 0) as total_incentive,
 				COUNT(DISTINCT vch_no) as total_transactions
 			FROM `tabHbs Incentive Sheet`
@@ -286,7 +314,7 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 			FROM (
 				SELECT 
 					vch_no, voucher_type, 
-					MAX(amount) as line_amt
+					MAX(actual_amt) as line_amt
 				FROM `tabHbs Incentive Sheet`
 				WHERE {sales_where}
 				GROUP BY vch_no, voucher_type, item_name, COALESCE(NULLIF(master_id, ''), name)
@@ -344,20 +372,24 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 	# 4b. SUPPORT TICKETS SUMMARY
 	# -------------------------------------------------------------
 	ticket_conds = ["docstatus < 2"]
-	ticket_params = {"from_date": from_dt, "to_date": to_dt}
+	ticket_params = {
+		"from_date": from_dt,
+		"to_date": to_dt,
+		"has_target": 1 if target_execs else 0,
+		"aliases": tuple(exec_aliases) if target_execs else ("",)
+	}
 	if target_execs:
-		ticket_conds.append("(executive IN %(aliases)s OR executive2 IN %(aliases)s)")
-		ticket_params["aliases"] = tuple(exec_aliases)
+		ticket_conds.append("(executive IN %(aliases)s OR COALESCE(NULLIF(executive2, ''), executive) IN %(aliases)s)")
 
 	ticket_where = " AND ".join(ticket_conds)
 	ticket_res = frappe.db.sql(f"""
 		SELECT
-			COUNT(CASE WHEN DATE(creation) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as created,
-			COUNT(CASE WHEN UPPER(COALESCE(status, '')) IN ('NEW', 'FOLLOWUP', 'PENDING', 'OPEN', '') THEN 1 END) as pending,
-			COUNT(CASE WHEN UPPER(COALESCE(status, '')) = 'COMPLETED' AND DATE(COALESCE(completed_on, modified, creation)) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as resolved,
-			COUNT(CASE WHEN amc_status = 'YES' AND DATE(creation) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as amc,
-			COUNT(CASE WHEN followup_date < CURDATE() AND UPPER(COALESCE(status, '')) NOT IN ('COMPLETED', 'LOST', 'CLOSED', 'CANCELLED') THEN 1 END) as overdue,
-			COALESCE(ROUND(AVG(CASE WHEN UPPER(COALESCE(status, '')) = 'COMPLETED' AND total_time_taken_mins > 0 AND DATE(COALESCE(completed_on, modified, creation)) BETWEEN %(from_date)s AND %(to_date)s THEN total_time_taken_mins END), 1), 0) as avg_resolution_mins
+			COUNT(CASE WHEN DATE(creation) BETWEEN %(from_date)s AND %(to_date)s AND (%(has_target)s = 0 OR executive IN %(aliases)s) THEN 1 END) as created,
+			COUNT(CASE WHEN UPPER(COALESCE(status, '')) IN ('NEW', 'FOLLOWUP', 'PENDING', 'OPEN', '') AND (%(has_target)s = 0 OR COALESCE(NULLIF(executive2, ''), executive) IN %(aliases)s) THEN 1 END) as pending,
+			COUNT(CASE WHEN UPPER(COALESCE(status, '')) = 'COMPLETED' AND DATE(COALESCE(completed_on, modified, creation)) BETWEEN %(from_date)s AND %(to_date)s AND (%(has_target)s = 0 OR COALESCE(NULLIF(executive2, ''), executive) IN %(aliases)s) THEN 1 END) as resolved,
+			COUNT(CASE WHEN amc_status = 'YES' AND DATE(creation) BETWEEN %(from_date)s AND %(to_date)s AND (%(has_target)s = 0 OR executive IN %(aliases)s) THEN 1 END) as amc,
+			COUNT(CASE WHEN followup_date < CURDATE() AND UPPER(COALESCE(status, '')) NOT IN ('COMPLETED', 'LOST', 'CLOSED', 'CANCELLED') AND (%(has_target)s = 0 OR COALESCE(NULLIF(executive2, ''), executive) IN %(aliases)s) THEN 1 END) as overdue,
+			COALESCE(ROUND(AVG(CASE WHEN UPPER(COALESCE(status, '')) = 'COMPLETED' AND total_time_taken_mins > 0 AND DATE(COALESCE(completed_on, modified, creation)) BETWEEN %(from_date)s AND %(to_date)s AND (%(has_target)s = 0 OR COALESCE(NULLIF(executive2, ''), executive) IN %(aliases)s) THEN total_time_taken_mins END), 1), 0) as avg_resolution_mins
 		FROM `tabsupport_ticket`
 		WHERE {ticket_where}
 	""", ticket_params, as_dict=True)
@@ -387,7 +419,7 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 		SELECT
 			executive_1, executive_2, executive_3,
 			COUNT(CASE WHEN LOWER(status) IN ('open', 'pending', 'in progress', 'follow up', 'contacted', 'new', 'draft') THEN 1 END) as p,
-			COUNT(CASE WHEN follow_up_date <= DATE_SUB(CURDATE(), INTERVAL 10 DAY) AND LOWER(status) NOT IN ('won', 'lost', 'cancelled', 'closed') THEN 1 END) as o,
+			COUNT(CASE WHEN DATE_ADD(follow_up_date, INTERVAL 10 DAY) < CURDATE() AND LOWER(status) NOT IN ('won', 'lost', 'cancelled', 'closed') THEN 1 END) as o,
 			COUNT(CASE WHEN DATE(creation) BETWEEN %s AND %s THEN 1 END) as n,
 			COUNT(CASE WHEN LOWER(status) = 'won' AND DATE(COALESCE(modified, creation)) BETWEEN %s AND %s THEN 1 END) as won,
 			COUNT(CASE WHEN LOWER(status) = 'lost' AND DATE(COALESCE(modified, creation)) BETWEEN %s AND %s THEN 1 END) as lost,
@@ -401,7 +433,7 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 		SELECT
 			crm_ex_1, crm_executive,
 			COUNT(CASE WHEN COALESCE(LOWER(crm_status), '') IN ('', 'open', 'pending', 'follow up', 'new') AND COALESCE(portal_expiry_date, acc_expiry_date) BETWEEN %s AND %s THEN 1 END) as p,
-			COUNT(CASE WHEN follow_up_date <= DATE_SUB(CURDATE(), INTERVAL 10 DAY) AND LOWER(crm_status) NOT IN ('won', 'renewed', 'closed', 'lost', 'sold', 'closed - won', 'closed - lost') THEN 1 END) as o
+			COUNT(CASE WHEN DATE_ADD(follow_up_date, INTERVAL 10 DAY) < CURDATE() AND LOWER(crm_status) NOT IN ('won', 'renewed', 'closed', 'lost', 'sold', 'closed - won', 'closed - lost') THEN 1 END) as o
 		FROM `tabHbs Tally Renewal`
 		WHERE COALESCE(isdeleted, 0) = 0
 		GROUP BY crm_ex_1, crm_executive
@@ -417,7 +449,7 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 	sales_grouped = frappe.db.sql("""
 		SELECT
 			executive, executive_name,
-			COALESCE(SUM(CASE WHEN voucher_type != 'Credit Note' THEN amount ELSE -amount END), 0) as net_sales,
+			COALESCE(SUM(CASE WHEN voucher_type != 'Credit Note' THEN actual_amt ELSE -actual_amt END), 0) as net_sales,
 			COALESCE(SUM(incentive), 0) as incentive
 		FROM `tabHbs Incentive Sheet`
 		WHERE voucher_date BETWEEN %s AND %s AND docstatus < 2
@@ -478,7 +510,8 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 
 		tk_p = tk_res = 0
 		for row in ticket_grouped:
-			if _matches(row, ("executive", "executive2"), u_aliases):
+			resolver = row.get("executive2") or row.get("executive")
+			if resolver and resolver in u_aliases:
 				tk_p += row["p"] or 0
 				tk_res += row["res"] or 0
 
@@ -524,11 +557,11 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 		SELECT
 			COALESCE(NULLIF(TRIM(item_name), ''), 'Other Items') as item_group,
 			SUM(CASE WHEN voucher_type != 'Credit Note' THEN qty ELSE 0 END) as gross_qty,
-			SUM(CASE WHEN voucher_type != 'Credit Note' THEN amount ELSE 0 END) as gross_sales_value,
+			SUM(CASE WHEN voucher_type != 'Credit Note' THEN actual_amt ELSE 0 END) as gross_sales_value,
 			COUNT(DISTINCT CASE WHEN voucher_type != 'Credit Note' THEN vch_no END) as gross_txns,
-			SUM(CASE WHEN voucher_type = 'Credit Note' THEN amount ELSE 0 END) as credit_note_value,
+			SUM(CASE WHEN voucher_type = 'Credit Note' THEN actual_amt ELSE 0 END) as credit_note_value,
 			COUNT(DISTINCT CASE WHEN voucher_type = 'Credit Note' THEN vch_no END) as credit_txns,
-			SUM(CASE WHEN voucher_type != 'Credit Note' THEN amount ELSE -amount END) as net_sales,
+			SUM(CASE WHEN voucher_type != 'Credit Note' THEN actual_amt ELSE -actual_amt END) as net_sales,
 			SUM(incentive) as total_incentive
 		FROM `tabHbs Incentive Sheet`
 		WHERE {prod_where}
@@ -583,6 +616,7 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 		"can_view_incentive": can_view_incentive(user),
 		"leads": leads_data,
 		"tss": tss_data,
+		"transferred_tss": transferred_tss_data,
 		"tickets": tickets_data,
 		"sales": sales_data,
 		"outstanding": out_data,
@@ -643,7 +677,7 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 
 	elif metric_type == "leads_overdue":
 		doctype = "Hbs Crm Lead"
-		conds = ["follow_up_date <= DATE_SUB(CURDATE(), INTERVAL 10 DAY)", "status NOT IN ('Won', 'Lost', 'Cancelled', 'Closed')", "docstatus < 2"]
+		conds = ["DATE_ADD(follow_up_date, INTERVAL 10 DAY) < CURDATE()", "status NOT IN ('Won', 'Lost', 'Cancelled', 'Closed')", "docstatus < 2"]
 		params = []
 		if target_execs:
 			conds.append("(executive_1 IN %s OR executive_2 IN %s OR executive_3 IN %s)")
@@ -651,7 +685,7 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		where = " AND ".join(conds)
 		columns = ["ID", "Company Name", "Contact Name", "Mobile", "Lead Type", "Executive", "Follow-up Date", "Overdue Days", "Status", "Last Remark"]
 		rows = frappe.db.sql(f"""
-			SELECT name, company_name, contact_name, contact_phone as mobile, lead_type, executive_1 as executive, follow_up_date, DATEDIFF(CURDATE(), follow_up_date) as overdue_days, status, last_remark
+			SELECT name, company_name, contact_name, contact_phone as mobile, lead_type, executive_1 as executive, follow_up_date, DATEDIFF(CURDATE(), DATE_ADD(follow_up_date, INTERVAL 10 DAY)) as overdue_days, status, last_remark
 			FROM `tabHbs Crm Lead` WHERE {where} ORDER BY follow_up_date ASC LIMIT %s OFFSET %s
 		""", tuple(params + [cint(limit), offset]), as_dict=True)
 
@@ -717,7 +751,7 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 
 	elif metric_type == "tss_overdue":
 		doctype = "Hbs Tally Renewal"
-		conds = ["follow_up_date <= DATE_SUB(CURDATE(), INTERVAL 10 DAY)", "crm_status NOT IN ('Won', 'Renewed', 'Closed', 'Lost', 'Sold', 'Closed - Won', 'Closed - Lost')", "COALESCE(isdeleted, 0) = 0"]
+		conds = ["DATE_ADD(follow_up_date, INTERVAL 10 DAY) < CURDATE()", "crm_status NOT IN ('Won', 'Renewed', 'Closed', 'Lost', 'Sold', 'Closed - Won', 'Closed - Lost')", "COALESCE(isdeleted, 0) = 0"]
 		params = []
 		if target_execs:
 			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
@@ -725,7 +759,7 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		where = " AND ".join(conds)
 		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Follow-up Date", "Overdue Days", "Expiry Date", "Status", "Last Remark"]
 		rows = frappe.db.sql(f"""
-			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, follow_up_date, DATEDIFF(CURDATE(), follow_up_date) as overdue_days, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, crm_status as status, last_remark
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, follow_up_date, DATEDIFF(CURDATE(), DATE_ADD(follow_up_date, INTERVAL 10 DAY)) as overdue_days, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, crm_status as status, last_remark
 			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY follow_up_date ASC LIMIT %s OFFSET %s
 		""", tuple(params + [cint(limit), offset]), as_dict=True)
 
@@ -762,6 +796,96 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Expiry Date", "Status", "Last Remark"]
 		rows = frappe.db.sql(f"""
 			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, crm_status as status, last_remark
+			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY modified DESC LIMIT %s OFFSET %s
+		""", tuple(params + [cint(limit), offset]), as_dict=True)
+
+	elif metric_type == "transferred_tss_all":
+		doctype = "Hbs Tally Renewal"
+		conds = [
+			"data_transfer_date BETWEEN %s AND %s",
+			"COALESCE(isdeleted, 0) = 0"
+		]
+		params = [from_dt, to_dt]
+		if target_execs:
+			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
+		where = " AND ".join(conds)
+		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Transfer Date", "Expiry Date", "Follow-up Date", "Status", "Last Remark"]
+		rows = frappe.db.sql(f"""
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, data_transfer_date as transfer_date, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, follow_up_date, crm_status as status, last_remark
+			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY data_transfer_date DESC, name ASC LIMIT %s OFFSET %s
+		""", tuple(params + [cint(limit), offset]), as_dict=True)
+
+	elif metric_type == "transferred_tss_pending":
+		doctype = "Hbs Tally Renewal"
+		conds = [
+			"data_transfer_date BETWEEN %s AND %s",
+			"COALESCE(LOWER(crm_status), '') IN ('', 'open', 'pending', 'follow up', 'in progress', 'new')",
+			"COALESCE(isdeleted, 0) = 0"
+		]
+		params = [from_dt, to_dt]
+		if target_execs:
+			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
+		where = " AND ".join(conds)
+		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Transfer Date", "Follow-up Date", "Status", "Last Remark"]
+		rows = frappe.db.sql(f"""
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, data_transfer_date as transfer_date, follow_up_date, crm_status as status, last_remark
+			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY follow_up_date ASC, data_transfer_date DESC LIMIT %s OFFSET %s
+		""", tuple(params + [cint(limit), offset]), as_dict=True)
+
+	elif metric_type == "transferred_tss_overdue":
+		doctype = "Hbs Tally Renewal"
+		conds = [
+			"data_transfer_date BETWEEN %s AND %s",
+			"DATE_ADD(follow_up_date, INTERVAL 10 DAY) < CURDATE()",
+			"crm_status NOT IN ('Won', 'Renewed', 'Closed', 'Lost', 'Sold', 'Closed - Won', 'Closed - Lost')",
+			"COALESCE(isdeleted, 0) = 0"
+		]
+		params = [from_dt, to_dt]
+		if target_execs:
+			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
+		where = " AND ".join(conds)
+		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Transfer Date", "Follow-up Date", "Overdue Days", "Status", "Last Remark"]
+		rows = frappe.db.sql(f"""
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, data_transfer_date as transfer_date, follow_up_date, DATEDIFF(CURDATE(), DATE_ADD(follow_up_date, INTERVAL 10 DAY)) as overdue_days, crm_status as status, last_remark
+			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY follow_up_date ASC LIMIT %s OFFSET %s
+		""", tuple(params + [cint(limit), offset]), as_dict=True)
+
+	elif metric_type == "transferred_tss_won":
+		doctype = "Hbs Tally Renewal"
+		conds = [
+			"data_transfer_date BETWEEN %s AND %s",
+			"LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold')",
+			"COALESCE(isdeleted, 0) = 0"
+		]
+		params = [from_dt, to_dt]
+		if target_execs:
+			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
+		where = " AND ".join(conds)
+		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Transfer Date", "Expiry Date", "Renewed On", "Status", "Last Remark"]
+		rows = frappe.db.sql(f"""
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, data_transfer_date as transfer_date, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, DATE(modified) as renewed_on, crm_status as status, last_remark
+			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY modified DESC LIMIT %s OFFSET %s
+		""", tuple(params + [cint(limit), offset]), as_dict=True)
+
+	elif metric_type == "transferred_tss_lost":
+		doctype = "Hbs Tally Renewal"
+		conds = [
+			"data_transfer_date BETWEEN %s AND %s",
+			"LOWER(crm_status) IN ('lost', 'not interested', 'closed - lost')",
+			"COALESCE(isdeleted, 0) = 0"
+		]
+		params = [from_dt, to_dt]
+		if target_execs:
+			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
+		where = " AND ".join(conds)
+		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Transfer Date", "Expiry Date", "Status", "Last Remark"]
+		rows = frappe.db.sql(f"""
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, data_transfer_date as transfer_date, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, crm_status as status, last_remark
 			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY modified DESC LIMIT %s OFFSET %s
 		""", tuple(params + [cint(limit), offset]), as_dict=True)
 
@@ -827,7 +951,7 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 					item_name, 
 					MAX(qty) as qty, 
 					MAX(rate) as rate, 
-					MAX(amount) as amount, 
+					MAX(actual_amt) as amount, 
 					GROUP_CONCAT(DISTINCT COALESCE(NULLIF(executive_name, ''), executive) SEPARATOR ', ') as executive, 
 					SUM(incentive) as incentive
 				FROM `tabHbs Incentive Sheet` 
@@ -838,7 +962,7 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 			""", tuple(params + [cint(limit), offset]), as_dict=True)
 		else:
 			rows = frappe.db.sql(f"""
-				SELECT name, voucher_date, vch_no, voucher_type, party_name, item_name, qty, rate, amount, executive_name as executive, incentive
+				SELECT name, voucher_date, vch_no, voucher_type, party_name, item_name, qty, rate, actual_amt as amount, executive_name as executive, incentive
 				FROM `tabHbs Incentive Sheet` WHERE {where} ORDER BY voucher_date DESC LIMIT %s OFFSET %s
 			""", tuple(params + [cint(limit), offset]), as_dict=True)
 
@@ -870,15 +994,23 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 			conds.append("UPPER(COALESCE(status, '')) NOT IN ('COMPLETED', 'LOST', 'CLOSED', 'CANCELLED')")
 
 		if target_execs:
-			conds.append("(executive IN %s OR executive2 IN %s)")
-			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
+			if metric_type in ("ticket_created", "ticket_amc"):
+				conds.append("executive IN %s")
+				params.append(tuple(exec_aliases))
+			elif metric_type in ("ticket_resolved", "ticket_pending", "ticket_overdue"):
+				conds.append("COALESCE(NULLIF(executive2, ''), executive) IN %s")
+				params.append(tuple(exec_aliases))
+			else:
+				conds.append("(executive IN %s OR executive2 IN %s)")
+				params.extend([tuple(exec_aliases), tuple(exec_aliases)])
 
 		where = " AND ".join(conds)
 		columns = ["Ticket ID", "Party Name", "Serial No", "Mobile", "Call Type", "AMC", "Priority", "Executive", "Follow-up Date", "Status", "Time Taken"]
+		exec_col_expr = "COALESCE(NULLIF(executive, ''), executive2)" if metric_type in ("ticket_created", "ticket_amc") else "COALESCE(NULLIF(executive2, ''), executive)"
 		rows = frappe.db.sql(f"""
 			SELECT
 				name, party_name, serial_no, contact_phone as mobile, call_type,
-				amc_status, priority, COALESCE(NULLIF(executive2, ''), executive) as executive,
+				amc_status, priority, {exec_col_expr} as executive,
 				followup_date, status, COALESCE(NULLIF(total_time_taken, ''), pending_time) as time_taken
 			FROM `tabsupport_ticket`
 			WHERE {where}
@@ -1043,6 +1175,8 @@ def get_executive_daily_activities(date=None, executive=None, activity_type=None
 			COUNT(CASE WHEN activity_type LIKE '%%Remark%%' THEN 1 END) as followups,
 			COUNT(CASE WHEN activity_type = 'Deal Won' THEN 1 END) as deals_won,
 			COUNT(CASE WHEN activity_type = 'Visit Done' THEN 1 END) as visits_done,
+			COUNT(CASE WHEN reference_doctype = 'support_ticket' AND activity_type = 'Ticket Created' THEN 1 END) as tickets_created,
+			COUNT(CASE WHEN reference_doctype = 'support_ticket' AND activity_type != 'Ticket Created' THEN 1 END) as tickets_worked,
 			COUNT(DISTINCT party_name) as accounts_touched,
 			MIN(activity_time) as first_time,
 			MAX(activity_time) as last_time
@@ -1068,6 +1202,8 @@ def get_executive_daily_activities(date=None, executive=None, activity_type=None
 				"followups": 0,
 				"deals_won": 0,
 				"visits_done": 0,
+				"tickets_created": 0,
+				"tickets_worked": 0,
 				"accounts_touched": 0,
 				"first_time": None,
 				"last_time": None,

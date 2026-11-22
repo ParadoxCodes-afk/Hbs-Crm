@@ -146,6 +146,7 @@
   "tss_ranking",
   "tss_last_renewal_mode",
   "previous_tss_expiry_date",
+  "data_transfer_date",
   "column_break_ovwv",
   "last_updated",
   "last_ping_date",
@@ -913,6 +914,12 @@
    "fieldname": "previous_tss_expiry_date",
    "fieldtype": "Date",
    "label": "Previous TSS Expiry Date"
+  },
+  {
+   "fieldname": "data_transfer_date",
+   "fieldtype": "Date",
+   "label": "Data Transfer Date",
+   "read_only": 1
   },
   {
    "fieldname": "column_break_ovwv",

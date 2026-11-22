@@ -1170,17 +1170,19 @@ def check_portal(name, only_expiry=False):
 
 
 @frappe.whitelist()
-def assign_executive(name=None, names=None, executive_1=None, executive=None):
+def assign_executive(name=None, names=None, executive_1=None, executive=None, executive_2=None):
 	"""Assign executive directly on doc or multiple docs (Owner / Admin only)."""
 	user = frappe.session.user if frappe.session else "System"
 	if not is_owner_or_admin(user):
 		frappe.throw(_("Only Owner and Administrator can assign executives."), title=_("Permission Denied"))
 
-	exec_val = executive_1 or executive
 	updates = {}
+	exec_val = executive_1 or executive
 	if exec_val is not None:
 		updates["crm_ex_1"] = exec_val
 		updates["owner"] = exec_val
+	if executive_2 is not None:
+		updates["crm_executive"] = executive_2
 
 	target_names = []
 	if names:
@@ -1233,7 +1235,8 @@ def bulk_update_renewal_fields(names, updates=None, remark=None, quote_item=None
 		if isinstance(updates, dict):
 			allowed_fields = {
 				"crm_status", "crm_stage", "crm_ref",
-				"follow_up_date", "last_remarks_date", "last_remark"
+				"follow_up_date", "last_remarks_date", "last_remark",
+				"crm_ex_1", "crm_executive", "data_transfer_date"
 			}
 			for k, v in updates.items():
 				if k in allowed_fields and v is not None and str(v).strip() != "":
@@ -1268,6 +1271,8 @@ def bulk_update_renewal_fields(names, updates=None, remark=None, quote_item=None
 			doc = frappe.get_doc("Hbs Tally Renewal", name)
 			for k, v in update_dict.items():
 				setattr(doc, k, v)
+			if "crm_ex_1" in update_dict:
+				doc.owner = update_dict["crm_ex_1"]
 
 			if quote_item and prod:
 				doc.set("items", [])
@@ -1323,6 +1328,8 @@ def bulk_update_renewal_fields(names, updates=None, remark=None, quote_item=None
 			doc.save(ignore_permissions=True)
 		else:
 			doc_updates = dict(update_dict)
+			if "crm_ex_1" in doc_updates:
+				doc_updates["owner"] = doc_updates["crm_ex_1"]
 			if "last_remarks_date" in doc_updates:
 				doc_updates["contact_on"] = doc_updates["last_remarks_date"]
 			elif "last_remark" in doc_updates and "last_remarks_date" not in doc_updates:
@@ -1330,6 +1337,27 @@ def bulk_update_renewal_fields(names, updates=None, remark=None, quote_item=None
 				doc_updates["contact_on"] = doc_updates["last_remarks_date"]
 			doc_updates["last_updated"] = frappe.utils.nowdate()
 			frappe.db.set_value("Hbs Tally Renewal", name, doc_updates, update_modified=True)
+
+		if "data_transfer_date" in update_dict:
+			try:
+				from hbs_crm.hbs_crm.activity_logger import log_executive_activity
+				party = frappe.db.get_value("Hbs Tally Renewal", name, ["cc_acc_name", "portal_acc_name"], as_dict=True)
+				p_name = (party.cc_acc_name or party.portal_acc_name) if party else None
+				details_msg = f"Data transfer date set to {update_dict['data_transfer_date']}."
+				if update_dict.get("crm_ex_1"):
+					details_msg += f" Assigned Executive 1: {update_dict['crm_ex_1']}."
+				if update_dict.get("crm_executive"):
+					details_msg += f" Executive 2: {update_dict['crm_executive']}."
+				log_executive_activity(
+					reference_doctype="Hbs Tally Renewal",
+					reference_name=name,
+					activity_type="Data Transferred",
+					details=details_msg,
+					user=user,
+					party_name=p_name,
+				)
+			except Exception:
+				pass
 
 	frappe.db.commit()
 	return {
@@ -1648,6 +1676,44 @@ def get_overdue_renewal_summary():
 		"count": count or 0,
 		"cutoff_date": cutoff_date,
 		"month_end": str(month_end),
+		"is_admin_or_manager": is_admin_mgr
+	}
+
+
+@frappe.whitelist()
+def get_expiring_soon_renewal_summary():
+	"""Return count, start date, and end date of unsold renewals expiring in the rolling next 7 days."""
+	user = frappe.session.user
+	today = frappe.utils.nowdate()
+	next_7_days = frappe.utils.add_days(today, 7)
+	is_admin_mgr = is_admin_owner_or_manager(user)
+	sold_statuses = ("sold", "won", "closed - won", "renewed")
+
+	if is_admin_mgr:
+		count = frappe.db.sql("""
+			SELECT COUNT(*) FROM `tabHbs Tally Renewal`
+			WHERE COALESCE(isdeleted, 0) = 0
+			  AND LOWER(TRIM(COALESCE(crm_status, ''))) NOT IN %s
+			  AND acc_expiry_date IS NOT NULL
+			  AND acc_expiry_date BETWEEN %s AND %s
+		""", (sold_statuses, today, next_7_days))[0][0]
+	else:
+		subordinates = get_subordinates_from_hierarchy(user)
+		team = list(set([user] + subordinates))
+		escaped_team = ", ".join([frappe.db.escape(u) for u in team])
+		count = frappe.db.sql(f"""
+			SELECT COUNT(*) FROM `tabHbs Tally Renewal`
+			WHERE COALESCE(isdeleted, 0) = 0
+			  AND LOWER(TRIM(COALESCE(crm_status, ''))) NOT IN %s
+			  AND (crm_ex_1 IN ({escaped_team}) OR crm_executive IN ({escaped_team}) OR owner IN ({escaped_team}))
+			  AND acc_expiry_date IS NOT NULL
+			  AND acc_expiry_date BETWEEN %s AND %s
+		""", (sold_statuses, today, next_7_days))[0][0]
+
+	return {
+		"count": count or 0,
+		"start_date": str(today),
+		"end_date": str(next_7_days),
 		"is_admin_or_manager": is_admin_mgr
 	}
 

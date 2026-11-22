@@ -435,6 +435,7 @@
 .chip-amber { background: #fef3c7; color: #92400e; }
 .chip-emerald { background: #d1fae5; color: #065f46; }
 .chip-rose { background: #ffe4e6; color: #9f1239; }
+.chip-indigo { background: #e0e7ff; color: #3730a3; }
 
 .ed-kpi-body {
 	display: grid;

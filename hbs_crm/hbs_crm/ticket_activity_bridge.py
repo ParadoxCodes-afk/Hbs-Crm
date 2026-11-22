@@ -6,12 +6,14 @@ from frappe.utils import cstr, getdate, now_datetime
 
 
 def on_ticket_insert(doc, method=None):
-	"""Log support ticket creation to Hbs Executive Activity Log."""
+	"""Log support ticket creation to Hbs Executive Activity Log.
+	Attributes creation to Executive 1 (doc.executive) so assigned executive gets credit in scorecard."""
 	from hbs_crm.hbs_crm.activity_logger import log_executive_activity
 
 	user = (
-		(frappe.session.user if frappe.session and frappe.session.user else None)
-		or doc.executive
+		doc.executive
+		or doc.executive2
+		or (frappe.session.user if frappe.session and frappe.session.user else None)
 		or "Administrator"
 	)
 	remark = (getattr(doc, "remarks", None) or "").strip()
@@ -55,13 +57,16 @@ def on_ticket_update(doc, method=None):
 	for r in new_rows:
 		row_status = (getattr(r, "status", None) or doc.status or "").strip().upper()
 		act_type = "Ticket Resolved" if row_status == "COMPLETED" else "Follow-up Remark"
-		actor = (
-			getattr(r, "updated_by", None)
-			or (frappe.session.user if frappe.session and frappe.session.user else None)
-			or doc.executive2
-			or doc.executive
-			or "Administrator"
-		)
+		if act_type == "Ticket Resolved":
+			actor = doc.executive2 or doc.executive or getattr(r, "updated_by", None) or "Administrator"
+		else:
+			actor = (
+				getattr(r, "updated_by", None)
+				or (frappe.session.user if frappe.session and frappe.session.user else None)
+				or doc.executive2
+				or doc.executive
+				or "Administrator"
+			)
 		sub_info = " / ".join(filter(None, [getattr(r, "sub_status", None), getattr(r, "sub_sub_status", None)]))
 		remark_txt = (getattr(r, "remarks", None) or "").strip()
 		if sub_info and remark_txt:
@@ -89,12 +94,15 @@ def on_ticket_update(doc, method=None):
 	if not new_rows and prev and doc.has_value_changed("status"):
 		new_st = (doc.status or "").strip().upper()
 		act_type = "Ticket Resolved" if new_st == "COMPLETED" else "Status Change"
-		actor = (
-			(frappe.session.user if frappe.session and frappe.session.user else None)
-			or doc.executive2
-			or doc.executive
-			or "Administrator"
-		)
+		if act_type == "Ticket Resolved":
+			actor = doc.executive2 or doc.executive or (frappe.session.user if frappe.session and frappe.session.user else None) or "Administrator"
+		else:
+			actor = (
+				(frappe.session.user if frappe.session and frappe.session.user else None)
+				or doc.executive2
+				or doc.executive
+				or "Administrator"
+			)
 		log_executive_activity(
 			reference_doctype="support_ticket",
 			reference_name=cstr(doc.name),
@@ -161,7 +169,12 @@ def backfill_support_ticket_activities():
 			continue
 		seen.add(key)
 
-		actor = r["updated_by"] or r["executive2"] or r["executive"] or "Administrator"
+		if act_type == "Ticket Created":
+			actor = r["executive"] or r["executive2"] or r["updated_by"] or "Administrator"
+		elif act_type == "Ticket Resolved":
+			actor = r["executive2"] or r["executive"] or r["updated_by"] or "Administrator"
+		else:
+			actor = r["updated_by"] or r["executive2"] or r["executive"] or "Administrator"
 		if actor == "Guest":
 			continue
 		if actor not in user_names:
