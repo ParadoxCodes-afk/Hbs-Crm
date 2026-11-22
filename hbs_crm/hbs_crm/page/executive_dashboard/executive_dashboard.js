@@ -1799,7 +1799,7 @@ class HbsExecutiveDashboard {
 						</div>
 						<div class="ed-modal-header-right">
 							<span class="ed-modal-stat-chip">
-								<i class="fa fa-list"></i> <b id="ed-modal-visible-count">${rows.length}</b> / ${totalCount} Records
+								<i class="fa fa-list"></i> ${totalCount > rows.length ? `Showing <b id="ed-modal-visible-count">${rows.length}</b> of ${totalCount}` : `<b id="ed-modal-visible-count">${rows.length}</b>`} Records
 							</span>
 							${totalBadgeHtml}
 							${execBadgeHtml}
@@ -1826,7 +1826,10 @@ class HbsExecutiveDashboard {
 
 					<div class="ed-modal-footer">
 						<span class="text-muted" style="font-size:11px; margin-right:auto;">
-							<i class="fa fa-info-circle"></i> ${__('Tip: Click any phone number to dial directly.')}
+							${totalCount > rows.length
+								? `<i class="fa fa-info-circle"></i> ${__('Showing top {0} records of {1}. Total value reflects the full period.', [rows.length, totalCount])}`
+								: `<i class="fa fa-info-circle"></i> ${__('Tip: Click any phone number to dial directly.')}`
+							}
 						</span>
 						<button class="ed-btn ed-btn-outline ed-modal-cancel">${__('Close')}</button>
 					</div>

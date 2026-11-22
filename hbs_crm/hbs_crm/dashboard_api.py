@@ -644,6 +644,8 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 	filters_list = {}
 	columns = []
 	rows = []
+	total_count = None
+	total_amount = None
 
 	if metric_type == "leads_won":
 		doctype = "Hbs Crm Lead"
@@ -941,6 +943,31 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		columns = ["ID", "Voucher Date", "Vch No", "Voucher Type", "Party Name", "Item Name", "Qty", "Rate", "Amount", "Executive", "Incentive"]
 
 		if not target_execs:
+			tot_res = frappe.db.sql(f"""
+				SELECT 
+					COUNT(1) as total_count,
+					COALESCE(SUM(CASE WHEN voucher_type != 'Credit Note' THEN line_amt ELSE -line_amt END), 0) as net_amt,
+					COALESCE(SUM(line_amt), 0) as total_amt,
+					COALESCE(SUM(inc), 0) as total_inc
+				FROM (
+					SELECT 
+						vch_no, voucher_type, item_name, COALESCE(NULLIF(master_id, ''), name),
+						MAX(actual_amt) as line_amt,
+						SUM(incentive) as inc
+					FROM `tabHbs Incentive Sheet` 
+					WHERE {where} 
+					GROUP BY vch_no, voucher_type, item_name, COALESCE(NULLIF(master_id, ''), name)
+				) distinct_lines
+			""", tuple(params), as_dict=True)
+			if tot_res:
+				total_count = tot_res[0].total_count or 0
+				if metric_type == "sales_net":
+					total_amount = tot_res[0].net_amt or 0.0
+				elif metric_type == "sales_incentive":
+					total_amount = tot_res[0].total_inc or 0.0
+				else:
+					total_amount = tot_res[0].total_amt or 0.0
+
 			rows = frappe.db.sql(f"""
 				SELECT 
 					MIN(name) as name, 
@@ -961,6 +988,24 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 				LIMIT %s OFFSET %s
 			""", tuple(params + [cint(limit), offset]), as_dict=True)
 		else:
+			tot_res = frappe.db.sql(f"""
+				SELECT 
+					COUNT(1) as total_count,
+					COALESCE(SUM(CASE WHEN voucher_type != 'Credit Note' THEN actual_amt ELSE -actual_amt END), 0) as net_amt,
+					COALESCE(SUM(actual_amt), 0) as total_amt,
+					COALESCE(SUM(incentive), 0) as total_inc
+				FROM `tabHbs Incentive Sheet` 
+				WHERE {where}
+			""", tuple(params), as_dict=True)
+			if tot_res:
+				total_count = tot_res[0].total_count or 0
+				if metric_type == "sales_net":
+					total_amount = tot_res[0].net_amt or 0.0
+				elif metric_type == "sales_incentive":
+					total_amount = tot_res[0].total_inc or 0.0
+				else:
+					total_amount = tot_res[0].total_amt or 0.0
+
 			rows = frappe.db.sql(f"""
 				SELECT name, voucher_date, vch_no, voucher_type, party_name, item_name, qty, rate, actual_amt as amount, executive_name as executive, incentive
 				FROM `tabHbs Incentive Sheet` WHERE {where} ORDER BY voucher_date DESC LIMIT %s OFFSET %s
@@ -1018,27 +1063,30 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 			LIMIT %s OFFSET %s
 		""", tuple(params + [cint(limit), offset]), as_dict=True)
 
-	# Calculate summary totals for modal header cards
-	total_amount = 0.0
-	for r in rows:
-		if metric_type == "sales_net":
-			amt = flt(r.get("amount", 0))
-			if r.get("voucher_type") == "Credit Note":
-				total_amount -= amt
-			else:
-				total_amount += amt
-		elif metric_type == "sales_incentive":
-			total_amount += flt(r.get("incentive", 0))
-		elif metric_type in ("sales_all", "sales_billing", "sales_credit"):
-			total_amount += flt(r.get("amount", 0))
-		elif "pending_amt" in r and r["pending_amt"]:
-			total_amount += flt(r["pending_amt"])
-		elif "total_balance" in r and r["total_balance"]:
-			total_amount += flt(r["total_balance"])
-		elif "amount" in r and r["amount"]:
-			total_amount += flt(r["amount"])
-		elif "deal_value" in r and r["deal_value"]:
-			total_amount += flt(r["deal_value"])
+	# Calculate summary totals for modal header cards if not computed via SQL
+	if total_count is None:
+		total_count = len(rows)
+	if total_amount is None:
+		total_amount = 0.0
+		for r in rows:
+			if metric_type == "sales_net":
+				amt = flt(r.get("amount", 0))
+				if r.get("voucher_type") == "Credit Note":
+					total_amount -= amt
+				else:
+					total_amount += amt
+			elif metric_type == "sales_incentive":
+				total_amount += flt(r.get("incentive", 0))
+			elif metric_type in ("sales_all", "sales_billing", "sales_credit"):
+				total_amount += flt(r.get("amount", 0))
+			elif "pending_amt" in r and r["pending_amt"]:
+				total_amount += flt(r["pending_amt"])
+			elif "total_balance" in r and r["total_balance"]:
+				total_amount += flt(r["total_balance"])
+			elif "amount" in r and r["amount"]:
+				total_amount += flt(r["amount"])
+			elif "deal_value" in r and r["deal_value"]:
+				total_amount += flt(r["deal_value"])
 
 	return {
 		"doctype": doctype,
@@ -1046,7 +1094,7 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		"rows": rows,
 		"filters": filters_list,
 		"metric_type": metric_type,
-		"total_count": len(rows),
+		"total_count": total_count,
 		"total_amount": total_amount
 	}
 
