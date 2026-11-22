@@ -17,7 +17,7 @@ def execute(filters=None):
 
 	columns = get_columns()
 	data = get_data(filters)
-	report_summary = get_report_summary(data)
+	report_summary = get_report_summary(data, filters)
 	# skip_total_row=1 prevents Frappe's native table from double-counting parent & child rows
 	return columns, data, None, None, report_summary, 1
 
@@ -200,17 +200,50 @@ def get_data(filters):
 	return data
 
 
-def get_report_summary(data):
+def get_report_summary(data, filters=None):
 	if not data:
 		return []
 
-	# Calculate summary across child rows to avoid double-counting parent totals
 	child_rows = [r for r in data if r.get("indent") == 1]
-	total_qty = sum(flt(r.get("qty", 0)) for r in child_rows)
-	total_gross = sum(flt(r.get("gross_value", 0)) for r in child_rows)
-	total_credit = sum(flt(r.get("credit_value", 0)) for r in child_rows)
-	net_sales = sum(flt(r.get("item_value", 0)) for r in child_rows)
 	total_incentive = sum(flt(r.get("amount", 0)) for r in child_rows)
+
+	if filters and filters.get("executive"):
+		# When filtered by a specific executive, sum their rows directly
+		total_qty = sum(flt(r.get("qty", 0)) for r in child_rows)
+		total_gross = sum(flt(r.get("gross_value", 0)) for r in child_rows)
+		total_credit = sum(flt(r.get("credit_value", 0)) for r in child_rows)
+		net_sales = sum(flt(r.get("item_value", 0)) for r in child_rows)
+	else:
+		# Company Total / All Executives: Deduplicate shared bills by vch_no + item so invoice amounts are not multiplied
+		cond_str, values = get_conditions(filters or {})
+		distinct_sql = f"""
+			SELECT
+				COALESCE(SUM(CASE WHEN voucher_type != 'Credit Note' THEN line_qty ELSE 0 END), 0) -
+				COALESCE(SUM(CASE WHEN voucher_type = 'Credit Note' THEN line_qty ELSE 0 END), 0) as total_qty,
+				COALESCE(SUM(CASE WHEN voucher_type != 'Credit Note' THEN line_amt ELSE 0 END), 0) as total_gross,
+				COALESCE(SUM(CASE WHEN voucher_type = 'Credit Note' THEN line_amt ELSE 0 END), 0) as total_credit
+			FROM (
+				SELECT 
+					his.vch_no, his.voucher_type, his.item_name, COALESCE(NULLIF(his.master_id, ''), his.name),
+					MAX(COALESCE(his.actual_amt, 0)) as line_amt,
+					MAX(COALESCE(his.qty, 0)) as line_qty
+				FROM `tabHbs Incentive Sheet` his
+				LEFT JOIN `tabUser` u ON u.name = his.executive
+				WHERE his.docstatus < 2
+					AND (his.vch_no IS NOT NULL OR his.actual_amt > 0 OR his.incentive > 0 OR his.voucher_date IS NOT NULL)
+					{cond_str}
+				GROUP BY his.vch_no, his.voucher_type, his.item_name, COALESCE(NULLIF(his.master_id, ''), his.name)
+			) distinct_lines
+		"""
+		distinct_res = frappe.db.sql(distinct_sql, values, as_dict=True)
+		if distinct_res:
+			total_qty = flt(distinct_res[0].total_qty)
+			total_gross = flt(distinct_res[0].total_gross)
+			total_credit = flt(distinct_res[0].total_credit)
+		else:
+			total_qty = total_gross = total_credit = 0.0
+
+		net_sales = total_gross - total_credit
 
 	summary = [
 		{
