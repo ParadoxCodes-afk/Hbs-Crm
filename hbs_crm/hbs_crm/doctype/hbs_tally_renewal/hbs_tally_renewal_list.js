@@ -8,6 +8,7 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 		"portal_phone", "cc_email", "portal_email", "license", "flavour",
 		"tally_version", "product_ver", "acc_expiry_date", "portal_expiry_date",
 		"crm_status", "crm_stage", "crm_priority", "rfm_segment", "crm_ex_1", "last_remark",
+		"calling_executive", "calling_visible_date",
 		"last_remarks_date", "notes"
 	],
 	formatters: {
@@ -36,6 +37,14 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 			}
 		}
 		attach_serial_remarks_and_preview(listview);
+
+		let $calling_sel = listview.page.main.find(".tss-calling-filter-select");
+		if ($calling_sel.length && listview.filter_area) {
+			let cur_f = listview.filter_area.get() || [];
+			let is_unassigned = cur_f.some(f => f[1] === "calling_executive" && f[2] === "is" && f[3] === "not set");
+			let is_assigned = cur_f.some(f => f[1] === "calling_visible_date" && f[2] === ">");
+			$calling_sel.val(is_unassigned ? "unassigned" : (is_assigned ? "assigned" : ""));
+		}
 		if (typeof listview.lock_followup_filter_tag === "function") {
 			listview.lock_followup_filter_tag();
 		} else if (typeof listview.lock_expiry_filter_tag === "function") {
@@ -56,10 +65,10 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 			}
 			.frappe-list[data-doctype="Hbs Tally Renewal"] .list-row-col.license,
 			.list-view[data-doctype="Hbs Tally Renewal"] .list-row-col.license {
-				max-width: 90px !important;
-				min-width: 75px !important;
-				width: 80px !important;
-				flex: 0 0 80px !important;
+				max-width: 110px !important;
+				min-width: 90px !important;
+				width: 100px !important;
+				flex: 0 0 100px !important;
 			}
 			.frappe-list[data-doctype="Hbs Tally Renewal"] .list-row-col.crm_status,
 			.list-view[data-doctype="Hbs Tally Renewal"] .list-row-col.crm_status {
@@ -94,12 +103,17 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 		let default_followup_date = frappe.datetime.get_today();
 		let default_cutoff_date = moment().endOf("month").format("YYYY-MM-DD");
 
-		// Render custom Date input in toolbar (used for follow-up on or before date)
+		// Render custom Date input + Calling filter in toolbar
 		listview.page.main.find(".tss-expiry-cutoff-wrapper").remove();
 		let $date_wrapper = $(`
-			<div class="tss-expiry-cutoff-wrapper" style="display: inline-flex; align-items: center; gap: 5px; margin-right: 8px; vertical-align: middle;">
+			<div class="tss-expiry-cutoff-wrapper" style="display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; vertical-align: middle;">
 				<span style="font-size: 12px; font-weight: 600; color: var(--text-color);">📅 Date:</span>
 				<input type="date" class="form-control input-xs tss-cutoff-date-input" value="${default_followup_date}" style="width: 130px; height: 28px; font-size: 12px; display: inline-block; cursor: pointer; border-radius: 4px;">
+				<select class="form-control input-xs tss-calling-filter-select" style="width: 145px; height: 28px; font-size: 12px; display: ${is_admin_or_manager ? "inline-block" : "none"}; cursor: pointer; border-radius: 4px;" title="Filter by Calling Assignment">
+					<option value="">📞 Calling Filter</option>
+					<option value="unassigned">📞 Unassigned</option>
+					<option value="assigned">📞 Active Assigned</option>
+				</select>
 			</div>
 		`);
 
@@ -112,7 +126,20 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 		check_if_owner_or_admin(function (is_owner_admin, is_mgr) {
 			if (is_owner_admin || is_mgr) {
 				is_admin_or_manager = true;
+				$date_wrapper.find(".tss-calling-filter-select").show();
 			}
+		});
+
+		$date_wrapper.find(".tss-calling-filter-select").on("change", async function () {
+			let mode = $(this).val();
+			await listview.filter_area.remove("calling_executive");
+			await listview.filter_area.remove("calling_visible_date");
+			if (mode === "unassigned") {
+				await listview.filter_area.add([["Hbs Tally Renewal", "calling_executive", "is", "not set"]]);
+			} else if (mode === "assigned") {
+				await listview.filter_area.add([["Hbs Tally Renewal", "calling_visible_date", ">", frappe.datetime.get_today()]]);
+			}
+			listview.refresh();
 		});
 
 		$date_wrapper.find(".tss-cutoff-date-input").on("change", function () {
@@ -1412,6 +1439,51 @@ function open_owner_bulk_edit_dialog(listview) {
 				default: single_doc ? single_doc.crm_executive : undefined
 			},
 			{
+				fieldname: "sec_calling",
+				fieldtype: "Section Break",
+				label: __("Calling Team Distribution")
+			},
+			{
+				fieldname: "calling_dist_html",
+				fieldtype: "HTML",
+				options: `<div id="quick-edit-calling-tracker" style="margin-bottom: 10px; padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 12px; color: #334155;">
+					<span class="text-muted">Loading active calling distribution counts...</span>
+				</div>`
+			},
+			{
+				label: __("Calling Executive"),
+				fieldname: "calling_executive",
+				fieldtype: "Link",
+				options: "User",
+				default: single_doc ? single_doc.calling_executive : undefined,
+				description: __("Visible only in the TSS Calling Workspace without changing Executive 1.")
+			},
+			{
+				fieldname: "col_calling_2",
+				fieldtype: "Column Break"
+			},
+			{
+				label: __("Calling Visible Till"),
+				fieldname: "calling_visible_date",
+				fieldtype: "Date",
+				default: single_doc ? single_doc.calling_visible_date : undefined,
+				description: __("Visible until the day before this date; closes on this date.")
+			},
+			{
+				label: __("Clear Calling Assignment"),
+				fieldname: "clear_calling",
+				fieldtype: "Check",
+				default: 0,
+				description: __("Check to remove Calling Executive & Visible Till from selected records.")
+			},
+			{
+				label: __("Skip already-assigned records"),
+				fieldname: "skip_assigned_calling",
+				fieldtype: "Check",
+				default: 1,
+				description: __("Protects records already actively assigned to another Calling Executive. Uncheck to overwrite.")
+			},
+			{
 				fieldname: "sec_quote",
 				fieldtype: "Section Break",
 				label: __("Quotation")
@@ -1445,15 +1517,26 @@ function open_owner_bulk_edit_dialog(listview) {
 		primary_action_label: __("Update Records"),
 		primary_action(values) {
 			let fields_to_update = {};
-			["crm_status", "crm_stage", "crm_ref", "follow_up_date", "last_remarks_date", "last_remark", "crm_ex_1", "crm_executive", "data_transfer_date"].forEach(f => {
+			["crm_status", "crm_stage", "crm_ref", "follow_up_date", "last_remarks_date", "last_remark", "crm_ex_1", "crm_executive", "data_transfer_date", "calling_executive", "calling_visible_date"].forEach(f => {
 				if (values[f] !== undefined && values[f] !== null && String(values[f]).trim() !== "") {
 					fields_to_update[f] = values[f];
 				}
 			});
 
+			let clear_calling = values.clear_calling ? 1 : 0;
+			let skip_assigned_calling = values.skip_assigned_calling ? 1 : 0;
+			if (!clear_calling && fields_to_update.calling_executive && !fields_to_update.calling_visible_date && !(single_doc && single_doc.calling_visible_date)) {
+				frappe.msgprint({
+					title: __("Visible Date Required"),
+					indicator: "orange",
+					message: __("Please select 'Calling Visible Till' date when assigning a Calling Executive.")
+				});
+				return;
+			}
+
 			let quote_item = (values.quote_item || "").trim();
 			let remark = (values.remark || "").trim();
-			if (Object.keys(fields_to_update).length === 0 && !remark && !quote_item) {
+			if (Object.keys(fields_to_update).length === 0 && !remark && !quote_item && !clear_calling) {
 				frappe.msgprint({
 					title: __("No Changes Specified"),
 					indicator: "orange",
@@ -1468,7 +1551,9 @@ function open_owner_bulk_edit_dialog(listview) {
 					names: JSON.stringify(checked),
 					updates: JSON.stringify(fields_to_update),
 					remark: remark,
-					quote_item: quote_item
+					quote_item: quote_item,
+					clear_calling: clear_calling,
+					skip_assigned_calling: skip_assigned_calling
 				},
 				freeze: true,
 				freeze_message: __("Updating {0} records...", [checked.length]),
@@ -1485,6 +1570,71 @@ function open_owner_bulk_edit_dialog(listview) {
 			});
 		}
 	});
+
+	let calling_summary_rows = [];
+	let calling_conflicts = [];
+	const render_calling_tracker = () => {
+		let $box = d.$wrapper.find("#quick-edit-calling-tracker");
+		if (!$box.length) return;
+		let selected_exec = d.get_value("calling_executive");
+		let skip_conflicts = !!d.get_value("skip_assigned_calling");
+		let total_conflicts = calling_conflicts.reduce((acc, c) => acc + (c.count || 0), 0);
+
+		let html = `<div style="font-weight: 600; margin-bottom: 6px; color: #0f172a;">Active Calling Assignments (today &lt; Visible Till):</div>`;
+		if (!calling_summary_rows.length) {
+			html += `<span class="text-muted">No active calling assignments yet.</span>`;
+		} else {
+			html += `<div style="display: flex; flex-wrap: wrap; gap: 6px;">`;
+			calling_summary_rows.forEach(r => {
+				let is_sel = selected_exec && r.executive === selected_exec;
+				let bg = is_sel ? "#dbeafe" : "#ffffff";
+				let border = is_sel ? "#3b82f6" : "#cbd5e1";
+				html += `<span style="padding: 3px 8px; border-radius: 999px; background: ${bg}; border: 1px solid ${border}; font-weight: 500;">
+					${frappe.utils.escape_html(r.full_name)}: <b>${r.active_count}</b>
+				</span>`;
+			});
+			html += `</div>`;
+		}
+
+		if (total_conflicts > 0) {
+			let breakdown = calling_conflicts.map(c => `${frappe.utils.escape_html(c.full_name)}: ${c.count}`).join(", ");
+			html += `<div style="margin-top: 8px; padding: 6px 10px; background: #fef3c7; border: 1px solid #fcd34d; border-radius: 5px; color: #92400e; font-weight: 600;">
+				⚠️ ${total_conflicts} of ${checked.length} selected record(s) already actively assigned (${breakdown}).
+			</div>`;
+		}
+
+		if (selected_exec && !d.get_value("clear_calling")) {
+			let existing = calling_summary_rows.find(r => r.executive === selected_exec);
+			let cur = existing ? existing.active_count : 0;
+			let to_add = skip_conflicts ? Math.max(0, checked.length - total_conflicts) : checked.length;
+			html += `<div style="margin-top: 6px; color: #1d4ed8; font-weight: 600;">
+				Preview for ${frappe.utils.escape_html(selected_exec)}: ${cur} current + ${to_add} new = up to ${cur + to_add} active
+			</div>`;
+		}
+		$box.html(html);
+	};
+
+	frappe.call({
+		method: "hbs_crm.hbs_crm.doctype.hbs_tally_renewal.hbs_tally_renewal.get_calling_distribution_summary",
+		args: { selected_names: JSON.stringify(checked) },
+		callback: function (r) {
+			if (r && r.message) {
+				calling_summary_rows = r.message.summary || [];
+				calling_conflicts = r.message.conflicts || [];
+				render_calling_tracker();
+			}
+		}
+	});
+	if (d.fields_dict.calling_executive) {
+		d.fields_dict.calling_executive.$input.on("change blur awesomplete-selectcomplete", () => setTimeout(render_calling_tracker, 100));
+	}
+	if (d.fields_dict.clear_calling) {
+		d.fields_dict.clear_calling.$input.on("change", () => render_calling_tracker());
+	}
+	if (d.fields_dict.skip_assigned_calling) {
+		d.fields_dict.skip_assigned_calling.$input.on("change", () => render_calling_tracker());
+	}
+
 	d.show();
 }
 
@@ -1508,7 +1658,26 @@ function attach_serial_remarks_and_preview(listview) {
 		});
 
 		$link.addClass("renewal-hover-trigger");
-		$parent.find(".renewal-remark-badge").remove();
+		$row.find(".renewal-remark-badge, .renewal-calling-badge").remove();
+
+		if (doc.calling_executive && doc.calling_visible_date && doc.calling_visible_date > frappe.datetime.get_today()) {
+			let vis_str = frappe.datetime.str_to_user(doc.calling_visible_date);
+			let calling_badge = `
+				<span class="renewal-calling-badge" style="cursor: default; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 19px; height: 19px; border-radius: 50%; background: #fee2e2; color: #dc2626; border: 1px solid #fca5a5; margin-left: 5px; vertical-align: middle;" title="Calling Assigned: ${frappe.utils.escape_html(doc.calling_executive)} (Visible till ${vis_str})">
+					<svg style="width: 11px; height: 11px; fill: currentColor;" viewBox="0 0 24 24"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.01-.24c1.12.37 2.33.57 3.58.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.61 21 3 13.39 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.46.57 3.58a1 1 0 0 1-.25 1.01l-2.2 2.2z"/></svg>
+				</span>
+			`;
+			let $lic_col = $row.find(".list-row-col.license").first();
+			if (!$lic_col.length) {
+				$lic_col = $row.find('[data-filter^="license,"]').closest(".list-row-col").first();
+			}
+			if ($lic_col.length) {
+				$lic_col.css({ "display": "inline-flex", "align-items": "center" });
+				$lic_col.append(calling_badge);
+			} else {
+				$link.after(calling_badge);
+			}
+		}
 
 		if (doc.last_remark) {
 			let remark = frappe.utils.escape_html(doc.last_remark);
@@ -1633,6 +1802,11 @@ function render_preview_card(popover, doc, target) {
 	let expiry_html = "—";
 	if (expiry) {
 		let exp_user = frappe.datetime.str_to_user(expiry);
+		if (exp_user && /^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(exp_user.trim())) {
+			let parts = exp_user.trim().split(/[-/]/);
+			let sep = exp_user.includes('/') ? '/' : '-';
+			exp_user = `${parts[0].padStart(2, '0')}${sep}${parts[1].padStart(2, '0')}${sep}${parts[2]}`;
+		}
 		let is_expired = frappe.datetime.get_diff(expiry, frappe.datetime.get_today()) < 0;
 		if (is_expired) {
 			expiry_html = `<span style="color: #dc2626; font-weight: 600;">${exp_user} (Expired)</span>`;

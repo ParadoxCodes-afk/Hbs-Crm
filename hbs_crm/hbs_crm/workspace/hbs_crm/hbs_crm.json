@@ -28,26 +28,6 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "Tally Renewals",
-   "link_count": 1,
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Card Break"
-  },
-  {
-   "dependencies": "",
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Hbs Tally Renewal",
-   "link_count": 0,
-   "link_to": "Hbs Tally Renewal",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
    "label": "CRM Management",
    "link_count": 7,
    "link_type": "DocType",
@@ -128,9 +108,39 @@
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Tally Renewals",
+   "link_count": 2,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "dependencies": "",
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Hbs Tally Renewal",
+   "link_count": 0,
+   "link_to": "Hbs Tally Renewal",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Tss Calling",
+   "link_count": 0,
+   "link_to": "tss-calling-workspace",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
   }
  ],
- "modified": "2026-11-05 12:59:41.267443",
+ "modified": "2026-11-25 22:03:21.092861",
  "modified_by": "Administrator",
  "module": "Hbs Crm",
  "name": "HBS CRM",

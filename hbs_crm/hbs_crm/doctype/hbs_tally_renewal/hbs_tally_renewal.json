@@ -147,6 +147,8 @@
   "tss_last_renewal_mode",
   "previous_tss_expiry_date",
   "data_transfer_date",
+  "calling_executive",
+  "calling_visible_date",
   "column_break_ovwv",
   "last_updated",
   "last_ping_date",
@@ -913,7 +915,8 @@
   {
    "fieldname": "previous_tss_expiry_date",
    "fieldtype": "Date",
-   "label": "Previous TSS Expiry Date"
+   "label": "Previous TSS Expiry Date",
+   "read_only": 1
   },
   {
    "fieldname": "data_transfer_date",
@@ -938,7 +941,8 @@
   {
    "fieldname": "last_tss_renewal_date",
    "fieldtype": "Date",
-   "label": "Last TSS Renewal Date"
+   "label": "Last TSS Renewal Date",
+   "read_only": 1
   },
   {
    "fieldname": "usage_type",
@@ -1138,12 +1142,24 @@
    "fieldname": "notes",
    "fieldtype": "Small Text",
    "label": "Notes"
+  },
+  {
+   "fieldname": "calling_executive",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Calling Executive",
+   "options": "User"
+  },
+  {
+   "fieldname": "calling_visible_date",
+   "fieldtype": "Date",
+   "label": "Calling Visible Till"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-09-30 15:28:09.261906",
+ "modified": "2026-11-25 17:22:09.411248",
  "modified_by": "Administrator",
  "module": "Hbs Crm",
  "name": "Hbs Tally Renewal",
@@ -1191,5 +1207,8 @@
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
- "title_field": "tally_serial"
+ "title_field": "tally_serial",
+ "track_changes": 1,
+ "track_seen": 1,
+ "track_views": 1
 }

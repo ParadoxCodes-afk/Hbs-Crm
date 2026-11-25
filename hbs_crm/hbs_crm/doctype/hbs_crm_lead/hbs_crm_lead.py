@@ -679,76 +679,65 @@ class HbsCrmLead(Document):
 		self.activity = "".join(html)
 
 	def on_update(self):
-		# Capture executive activities
+		# Capture executive activities (consolidated into 1 entry per save)
 		from hbs_crm.hbs_crm.activity_logger import log_executive_activity
 		user = self.executive_1 or (frappe.session.user if frappe.session and frappe.session.user else "Administrator")
 
-		# 1. Remark logged
-		if getattr(self.flags, "remark_recorded", False) and getattr(self.flags, "recorded_remark_text", None):
+		before = self.get_doc_before_save()
+		has_remark = bool(getattr(self.flags, "remark_recorded", False) and getattr(self.flags, "recorded_remark_text", None))
+		old_st = before.status if before else None
+		status_changed = bool(before and self.has_value_changed("status") and old_st and old_st != self.status)
+		old_fu = before.follow_up_date if before else None
+		fup_changed = bool(before and self.has_value_changed("follow_up_date") and old_fu and old_fu != self.follow_up_date)
+		visit_marked = bool(not self.is_new() and self.has_value_changed("demo_done") and self.demo_done)
+
+		if has_remark or status_changed or fup_changed or visit_marked:
+			detail_parts = []
+			act_type = None
+			status_before = None
+
+			if has_remark:
+				detail_parts.append(self.flags.recorded_remark_text)
+				self.flags.remark_recorded = False
+
+			if status_changed:
+				new_st = self.status
+				status_before = old_st
+				st_lower = (new_st or "").strip().lower()
+				if st_lower in ("won", "deal won"):
+					act_type = "Deal Won"
+				elif st_lower in ("lost", "deal lost"):
+					act_type = "Deal Lost"
+				else:
+					act_type = "Status Change"
+				detail_parts.append(f"Status: {old_st} ➔ {new_st}")
+
+			if visit_marked:
+				if act_type not in ("Deal Won", "Deal Lost"):
+					act_type = "Visit Done"
+				detail_parts.append(f"Demo / Client Visit completed for {self.company_name}")
+
+			if fup_changed:
+				detail_parts.append(f"Follow-up: {self.follow_up_date} (was {old_fu})")
+
+			if not act_type or act_type == "Status Change":
+				if has_remark and act_type not in ("Deal Won", "Deal Lost", "Visit Done"):
+					act_type = "Follow-up Remark"
+				elif not act_type:
+					act_type = "Follow-up Rescheduled"
+
 			log_executive_activity(
 				reference_doctype="Hbs Crm Lead",
 				reference_name=self.name,
-				activity_type="Follow-up Remark",
-				details=self.flags.recorded_remark_text,
+				activity_type=act_type,
+				details=" | ".join(detail_parts),
 				party_name=self.company_name,
 				user=user,
 				contact_person=self.contact_name,
 				contact_phone=self.contact_phone,
 				follow_up_date=self.follow_up_date,
-				status_after=self.status
-			)
-			self.flags.remark_recorded = False
-
-		# 2. Status changed (only for modifications with a prior status)
-		if self.get_doc_before_save() and self.has_value_changed("status"):
-			old_st = self.get_doc_before_save().status
-			new_st = self.status
-			if old_st and old_st != new_st:
-				st_lower = (new_st or "").strip().lower()
-				act_type = "Deal Won" if st_lower in ("won", "deal won") else ("Deal Lost" if st_lower in ("lost", "deal lost") else "Status Change")
-				log_executive_activity(
-					reference_doctype="Hbs Crm Lead",
-					reference_name=self.name,
-					activity_type=act_type,
-					details=f"Status changed: {old_st} ➔ {new_st}",
-					party_name=self.company_name,
-					user=user,
-					contact_person=self.contact_name,
-					contact_phone=self.contact_phone,
-					status_before=old_st,
-					status_after=new_st
-				)
-
-		# 3. Follow-up date rescheduled (only for modifications with a prior date)
-		if self.get_doc_before_save() and self.has_value_changed("follow_up_date"):
-			old_fu = self.get_doc_before_save().follow_up_date
-			new_fu = self.follow_up_date
-			if old_fu and old_fu != new_fu:
-				log_executive_activity(
-					reference_doctype="Hbs Crm Lead",
-					reference_name=self.name,
-					activity_type="Follow-up Rescheduled",
-					details=f"Follow-up date moved to {new_fu} (was {old_fu})",
-					party_name=self.company_name,
-					user=user,
-					contact_person=self.contact_name,
-					contact_phone=self.contact_phone,
-					follow_up_date=new_fu,
-					status_after=self.status
-				)
-
-		# 4. Visit / Demo marked
-		if not self.is_new() and self.has_value_changed("demo_done") and self.demo_done:
-			log_executive_activity(
-				reference_doctype="Hbs Crm Lead",
-				reference_name=self.name,
-				activity_type="Visit Done",
-				details=f"Demo / Client Visit completed for {self.company_name}",
-				party_name=self.company_name,
-				user=user,
-				contact_person=self.contact_name,
-				contact_phone=self.contact_phone,
-				status_after=self.status
+				status_before=status_before,
+				status_after=self.status,
 			)
 
 	def on_trash(self):

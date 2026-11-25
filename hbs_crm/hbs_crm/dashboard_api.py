@@ -239,21 +239,22 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 	tss_params = {"from_date": from_dt, "to_date": to_dt}
 
 	if target_execs:
-		tss_conds.append("(crm_ex_1 IN %(aliases)s OR crm_executive IN %(aliases)s)")
+		tss_conds.append("(crm_ex_1 IN %(aliases)s OR (crm_executive IN %(aliases)s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
 		tss_params["aliases"] = tuple(exec_aliases)
 
 	tss_where = " AND ".join(tss_conds)
 	tss_res = frappe.db.sql(f"""
 		SELECT
-			COUNT(CASE WHEN COALESCE(LOWER(crm_status), '') IN ('', 'open', 'pending', 'follow up', 'in progress', 'new') AND COALESCE(portal_expiry_date, acc_expiry_date) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as pending,
+			COUNT(CASE WHEN COALESCE(LOWER(crm_status), '') IN ('', 'open', 'pending', 'follow up', 'in progress', 'new') AND COALESCE(acc_expiry_date, portal_expiry_date) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as pending,
 			COUNT(CASE WHEN DATE_ADD(follow_up_date, INTERVAL 10 DAY) < CURDATE() AND LOWER(crm_status) NOT IN ('won', 'renewed', 'closed', 'lost', 'sold', 'closed - won', 'closed - lost') THEN 1 END) as overdue,
-			COUNT(CASE WHEN LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold') AND COALESCE(portal_expiry_date, acc_expiry_date) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as won,
-			COUNT(CASE WHEN LOWER(crm_status) IN ('lost', 'not interested', 'closed - lost') AND COALESCE(portal_expiry_date, acc_expiry_date) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as lost
+			COUNT(CASE WHEN LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold') AND COALESCE(last_tss_renewal_date, last_remarks_date, DATE(modified)) BETWEEN %(from_date)s AND %(to_date)s AND ((previous_tss_expiry_date IS NOT NULL AND previous_tss_expiry_date BETWEEN %(from_date)s AND %(to_date)s) OR (previous_tss_expiry_date IS NULL AND (acc_expiry_date BETWEEN %(from_date)s AND %(to_date)s OR acc_expiry_date > %(to_date)s))) THEN 1 END) as won,
+			COUNT(CASE WHEN LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold') AND COALESCE(last_tss_renewal_date, last_remarks_date, DATE(modified)) BETWEEN %(from_date)s AND %(to_date)s AND COALESCE(previous_tss_expiry_date, acc_expiry_date) < %(from_date)s THEN 1 END) as old_renewal,
+			COUNT(CASE WHEN LOWER(crm_status) IN ('lost', 'not interested', 'closed - lost') AND COALESCE(acc_expiry_date, portal_expiry_date) BETWEEN %(from_date)s AND %(to_date)s THEN 1 END) as lost
 		FROM `tabHbs Tally Renewal`
 		WHERE {tss_where}
 	""", tss_params, as_dict=True)
 	tss_data = tss_res[0] if tss_res else {
-		"pending": 0, "overdue": 0, "won": 0, "lost": 0
+		"pending": 0, "overdue": 0, "won": 0, "old_renewal": 0, "lost": 0
 	}
 
 	# -------------------------------------------------------------
@@ -266,7 +267,7 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 	at_params = {"from_date": from_dt, "to_date": to_dt}
 
 	if target_execs:
-		at_conds.append("(crm_ex_1 IN %(aliases)s OR crm_executive IN %(aliases)s)")
+		at_conds.append("(crm_ex_1 IN %(aliases)s OR (crm_executive IN %(aliases)s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
 		at_params["aliases"] = tuple(exec_aliases)
 
 	at_where = " AND ".join(at_conds)
@@ -275,13 +276,14 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 			COUNT(1) as transferred,
 			COUNT(CASE WHEN COALESCE(LOWER(crm_status), '') IN ('', 'open', 'pending', 'follow up', 'in progress', 'new') THEN 1 END) as pending,
 			COUNT(CASE WHEN DATE_ADD(follow_up_date, INTERVAL 10 DAY) < CURDATE() AND LOWER(crm_status) NOT IN ('won', 'renewed', 'closed', 'lost', 'sold', 'closed - won', 'closed - lost') THEN 1 END) as overdue,
-			COUNT(CASE WHEN LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold') THEN 1 END) as won,
+			COUNT(CASE WHEN LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold') AND COALESCE(previous_tss_expiry_date, acc_expiry_date) >= %(from_date)s THEN 1 END) as won,
+			COUNT(CASE WHEN LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold') AND COALESCE(previous_tss_expiry_date, acc_expiry_date) < %(from_date)s THEN 1 END) as old_renewal,
 			COUNT(CASE WHEN LOWER(crm_status) IN ('lost', 'not interested', 'closed - lost') THEN 1 END) as lost
 		FROM `tabHbs Tally Renewal`
 		WHERE {at_where}
 	""", at_params, as_dict=True)
 	transferred_tss_data = at_res[0] if at_res else {
-		"transferred": 0, "pending": 0, "overdue": 0, "won": 0, "lost": 0
+		"transferred": 0, "pending": 0, "overdue": 0, "won": 0, "old_renewal": 0, "lost": 0
 	}
 
 	# -------------------------------------------------------------
@@ -432,7 +434,7 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 	tss_grouped = frappe.db.sql("""
 		SELECT
 			crm_ex_1, crm_executive,
-			COUNT(CASE WHEN COALESCE(LOWER(crm_status), '') IN ('', 'open', 'pending', 'follow up', 'new') AND COALESCE(portal_expiry_date, acc_expiry_date) BETWEEN %s AND %s THEN 1 END) as p,
+			COUNT(CASE WHEN COALESCE(LOWER(crm_status), '') IN ('', 'open', 'pending', 'follow up', 'new') AND COALESCE(acc_expiry_date, portal_expiry_date) BETWEEN %s AND %s THEN 1 END) as p,
 			COUNT(CASE WHEN DATE_ADD(follow_up_date, INTERVAL 10 DAY) < CURDATE() AND LOWER(crm_status) NOT IN ('won', 'renewed', 'closed', 'lost', 'sold', 'closed - won', 'closed - lost') THEN 1 END) as o
 		FROM `tabHbs Tally Renewal`
 		WHERE COALESCE(isdeleted, 0) = 0
@@ -492,7 +494,9 @@ def get_dashboard_data(executive=None, from_date=None, to_date=None):
 
 		tp = to_cnt = 0
 		for row in tss_grouped:
-			if _matches(row, ("crm_ex_1", "crm_executive"), u_aliases):
+			ex1 = (row.get("crm_ex_1") or "").strip()
+			ex2 = (row.get("crm_executive") or "").strip()
+			if (ex1 and ex1 in u_aliases) or (ex2 and ex2 in u_aliases and (ex2.lower() != "untagged@hbsmail.in" or ex1 in ("", "untagged@hbsmail.in"))):
 				tp += row["p"] or 0
 				to_cnt += row["o"] or 0
 
@@ -737,18 +741,18 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		doctype = "Hbs Tally Renewal"
 		conds = [
 			"COALESCE(LOWER(crm_status), '') IN ('', 'open', 'pending', 'follow up', 'in progress', 'new')",
-			"COALESCE(portal_expiry_date, acc_expiry_date) BETWEEN %s AND %s",
+			"COALESCE(acc_expiry_date, portal_expiry_date) BETWEEN %s AND %s",
 			"COALESCE(isdeleted, 0) = 0"
 		]
 		params = [from_dt, to_dt]
 		if target_execs:
-			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			conds.append("(crm_ex_1 IN %s OR (crm_executive IN %s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
 			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
 		where = " AND ".join(conds)
 		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Expiry Date", "Follow-up Date", "Status", "Last Remark"]
 		rows = frappe.db.sql(f"""
-			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, follow_up_date, crm_status as status, last_remark
-			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY COALESCE(portal_expiry_date, acc_expiry_date) ASC LIMIT %s OFFSET %s
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, COALESCE(acc_expiry_date, portal_expiry_date) as expiry_date, follow_up_date, crm_status as status, last_remark
+			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY COALESCE(acc_expiry_date, portal_expiry_date) ASC LIMIT %s OFFSET %s
 		""", tuple(params + [cint(limit), offset]), as_dict=True)
 
 	elif metric_type == "tss_overdue":
@@ -756,12 +760,12 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		conds = ["DATE_ADD(follow_up_date, INTERVAL 10 DAY) < CURDATE()", "crm_status NOT IN ('Won', 'Renewed', 'Closed', 'Lost', 'Sold', 'Closed - Won', 'Closed - Lost')", "COALESCE(isdeleted, 0) = 0"]
 		params = []
 		if target_execs:
-			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			conds.append("(crm_ex_1 IN %s OR (crm_executive IN %s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
 			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
 		where = " AND ".join(conds)
 		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Follow-up Date", "Overdue Days", "Expiry Date", "Status", "Last Remark"]
 		rows = frappe.db.sql(f"""
-			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, follow_up_date, DATEDIFF(CURDATE(), DATE_ADD(follow_up_date, INTERVAL 10 DAY)) as overdue_days, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, crm_status as status, last_remark
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, follow_up_date, DATEDIFF(CURDATE(), DATE_ADD(follow_up_date, INTERVAL 10 DAY)) as overdue_days, COALESCE(acc_expiry_date, portal_expiry_date) as expiry_date, crm_status as status, last_remark
 			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY follow_up_date ASC LIMIT %s OFFSET %s
 		""", tuple(params + [cint(limit), offset]), as_dict=True)
 
@@ -769,35 +773,57 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		doctype = "Hbs Tally Renewal"
 		conds = [
 			"LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold')",
-			"COALESCE(portal_expiry_date, acc_expiry_date) BETWEEN %s AND %s",
+			"COALESCE(last_tss_renewal_date, last_remarks_date, DATE(modified)) BETWEEN %s AND %s",
+			"((previous_tss_expiry_date IS NOT NULL AND previous_tss_expiry_date BETWEEN %s AND %s) OR (previous_tss_expiry_date IS NULL AND (acc_expiry_date BETWEEN %s AND %s OR acc_expiry_date > %s)))",
 			"COALESCE(isdeleted, 0) = 0"
 		]
-		params = [from_dt, to_dt]
+		params = [from_dt, to_dt, from_dt, to_dt, from_dt, to_dt, to_dt]
 		if target_execs:
-			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			conds.append("(crm_ex_1 IN %s OR (crm_executive IN %s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
 			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
 		where = " AND ".join(conds)
 		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Expiry Date", "Renewed On", "Status", "Last Remark"]
+		total_count = frappe.db.sql(f"SELECT COUNT(1) FROM `tabHbs Tally Renewal` WHERE {where}", tuple(params))[0][0]
 		rows = frappe.db.sql(f"""
-			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, DATE(modified) as renewed_on, crm_status as status, last_remark
-			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY modified DESC LIMIT %s OFFSET %s
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, COALESCE(previous_tss_expiry_date, acc_expiry_date) as expiry_date, COALESCE(last_tss_renewal_date, last_remarks_date, DATE(modified)) as renewed_on, crm_status as status, last_remark
+			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY COALESCE(last_tss_renewal_date, last_remarks_date, DATE(modified)) DESC LIMIT %s OFFSET %s
+		""", tuple(params + [cint(limit), offset]), as_dict=True)
+
+	elif metric_type == "tss_old_renewal":
+		doctype = "Hbs Tally Renewal"
+		conds = [
+			"LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold')",
+			"COALESCE(last_tss_renewal_date, last_remarks_date, DATE(modified)) BETWEEN %s AND %s",
+			"COALESCE(previous_tss_expiry_date, acc_expiry_date) < %s",
+			"COALESCE(isdeleted, 0) = 0"
+		]
+		params = [from_dt, to_dt, from_dt]
+		if target_execs:
+			conds.append("(crm_ex_1 IN %s OR (crm_executive IN %s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
+			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
+		where = " AND ".join(conds)
+		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Old Expiry Date", "Renewed On", "New Expiry Date", "Status", "Last Remark"]
+		total_count = frappe.db.sql(f"SELECT COUNT(1) FROM `tabHbs Tally Renewal` WHERE {where}", tuple(params))[0][0]
+		rows = frappe.db.sql(f"""
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, COALESCE(previous_tss_expiry_date, acc_expiry_date) as old_expiry_date, COALESCE(last_tss_renewal_date, last_remarks_date, DATE(modified)) as renewed_on, acc_expiry_date as new_expiry_date, crm_status as status, last_remark
+			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY COALESCE(last_tss_renewal_date, last_remarks_date, DATE(modified)) DESC LIMIT %s OFFSET %s
 		""", tuple(params + [cint(limit), offset]), as_dict=True)
 
 	elif metric_type == "tss_lost":
 		doctype = "Hbs Tally Renewal"
 		conds = [
 			"LOWER(crm_status) IN ('lost', 'not interested', 'closed - lost')",
-			"COALESCE(portal_expiry_date, acc_expiry_date) BETWEEN %s AND %s",
+			"COALESCE(acc_expiry_date, portal_expiry_date) BETWEEN %s AND %s",
 			"COALESCE(isdeleted, 0) = 0"
 		]
 		params = [from_dt, to_dt]
 		if target_execs:
-			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			conds.append("(crm_ex_1 IN %s OR (crm_executive IN %s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
 			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
 		where = " AND ".join(conds)
 		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Expiry Date", "Status", "Last Remark"]
 		rows = frappe.db.sql(f"""
-			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, crm_status as status, last_remark
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, COALESCE(acc_expiry_date, portal_expiry_date) as expiry_date, crm_status as status, last_remark
 			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY modified DESC LIMIT %s OFFSET %s
 		""", tuple(params + [cint(limit), offset]), as_dict=True)
 
@@ -809,12 +835,12 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		]
 		params = [from_dt, to_dt]
 		if target_execs:
-			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			conds.append("(crm_ex_1 IN %s OR (crm_executive IN %s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
 			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
 		where = " AND ".join(conds)
 		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Transfer Date", "Expiry Date", "Follow-up Date", "Status", "Last Remark"]
 		rows = frappe.db.sql(f"""
-			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, data_transfer_date as transfer_date, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, follow_up_date, crm_status as status, last_remark
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, data_transfer_date as transfer_date, COALESCE(acc_expiry_date, portal_expiry_date) as expiry_date, follow_up_date, crm_status as status, last_remark
 			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY data_transfer_date DESC, name ASC LIMIT %s OFFSET %s
 		""", tuple(params + [cint(limit), offset]), as_dict=True)
 
@@ -827,7 +853,7 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		]
 		params = [from_dt, to_dt]
 		if target_execs:
-			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			conds.append("(crm_ex_1 IN %s OR (crm_executive IN %s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
 			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
 		where = " AND ".join(conds)
 		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Transfer Date", "Follow-up Date", "Status", "Last Remark"]
@@ -846,7 +872,7 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		]
 		params = [from_dt, to_dt]
 		if target_execs:
-			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			conds.append("(crm_ex_1 IN %s OR (crm_executive IN %s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
 			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
 		where = " AND ".join(conds)
 		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Transfer Date", "Follow-up Date", "Overdue Days", "Status", "Last Remark"]
@@ -860,17 +886,39 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		conds = [
 			"data_transfer_date BETWEEN %s AND %s",
 			"LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold')",
+			"COALESCE(previous_tss_expiry_date, acc_expiry_date) >= %s",
 			"COALESCE(isdeleted, 0) = 0"
 		]
-		params = [from_dt, to_dt]
+		params = [from_dt, to_dt, from_dt]
 		if target_execs:
-			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			conds.append("(crm_ex_1 IN %s OR (crm_executive IN %s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
 			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
 		where = " AND ".join(conds)
 		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Transfer Date", "Expiry Date", "Renewed On", "Status", "Last Remark"]
+		total_count = frappe.db.sql(f"SELECT COUNT(1) FROM `tabHbs Tally Renewal` WHERE {where}", tuple(params))[0][0]
 		rows = frappe.db.sql(f"""
-			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, data_transfer_date as transfer_date, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, DATE(modified) as renewed_on, crm_status as status, last_remark
-			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY modified DESC LIMIT %s OFFSET %s
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, data_transfer_date as transfer_date, COALESCE(previous_tss_expiry_date, acc_expiry_date) as expiry_date, COALESCE(last_tss_renewal_date, last_remarks_date, DATE(modified)) as renewed_on, crm_status as status, last_remark
+			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY COALESCE(last_tss_renewal_date, last_remarks_date, DATE(modified)) DESC LIMIT %s OFFSET %s
+		""", tuple(params + [cint(limit), offset]), as_dict=True)
+
+	elif metric_type == "transferred_tss_old_renewal":
+		doctype = "Hbs Tally Renewal"
+		conds = [
+			"data_transfer_date BETWEEN %s AND %s",
+			"LOWER(crm_status) IN ('won', 'renewed', 'closed - won', 'sold')",
+			"COALESCE(previous_tss_expiry_date, acc_expiry_date) < %s",
+			"COALESCE(isdeleted, 0) = 0"
+		]
+		params = [from_dt, to_dt, from_dt]
+		if target_execs:
+			conds.append("(crm_ex_1 IN %s OR (crm_executive IN %s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
+			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
+		where = " AND ".join(conds)
+		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Transfer Date", "Old Expiry Date", "Renewed On", "New Expiry Date", "Status", "Last Remark"]
+		total_count = frappe.db.sql(f"SELECT COUNT(1) FROM `tabHbs Tally Renewal` WHERE {where}", tuple(params))[0][0]
+		rows = frappe.db.sql(f"""
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, data_transfer_date as transfer_date, COALESCE(previous_tss_expiry_date, acc_expiry_date) as old_expiry_date, COALESCE(last_tss_renewal_date, last_remarks_date, DATE(modified)) as renewed_on, acc_expiry_date as new_expiry_date, crm_status as status, last_remark
+			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY COALESCE(last_tss_renewal_date, last_remarks_date, DATE(modified)) DESC LIMIT %s OFFSET %s
 		""", tuple(params + [cint(limit), offset]), as_dict=True)
 
 	elif metric_type == "transferred_tss_lost":
@@ -882,12 +930,12 @@ def get_drilldown_records(metric_type, executive=None, from_date=None, to_date=N
 		]
 		params = [from_dt, to_dt]
 		if target_execs:
-			conds.append("(crm_ex_1 IN %s OR crm_executive IN %s)")
+			conds.append("(crm_ex_1 IN %s OR (crm_executive IN %s AND (LOWER(COALESCE(crm_executive, '')) != 'untagged@hbsmail.in' OR COALESCE(crm_ex_1, '') IN ('', 'untagged@hbsmail.in'))))")
 			params.extend([tuple(exec_aliases), tuple(exec_aliases)])
 		where = " AND ".join(conds)
 		columns = ["ID", "Party Name", "Serial No", "Mobile", "Executive", "Transfer Date", "Expiry Date", "Status", "Last Remark"]
 		rows = frappe.db.sql(f"""
-			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, data_transfer_date as transfer_date, COALESCE(portal_expiry_date, acc_expiry_date) as expiry_date, crm_status as status, last_remark
+			SELECT name, cc_acc_name as party_name, tss_tally_serial as serial_no, COALESCE(NULLIF(cc_mobile, ''), cc_phone) as mobile, crm_ex_1 as executive, data_transfer_date as transfer_date, COALESCE(acc_expiry_date, portal_expiry_date) as expiry_date, crm_status as status, last_remark
 			FROM `tabHbs Tally Renewal` WHERE {where} ORDER BY modified DESC LIMIT %s OFFSET %s
 		""", tuple(params + [cint(limit), offset]), as_dict=True)
 

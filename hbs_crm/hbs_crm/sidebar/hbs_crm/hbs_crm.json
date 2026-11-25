@@ -113,6 +113,18 @@
    "type": "Link"
   },
   {
+   "child": 1,
+   "collapsible": 1,
+   "icon": "phone",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "TSS Calling Workspace",
+   "link_to": "tss-calling-workspace",
+   "link_type": "Page",
+   "show_arrow": 0,
+   "type": "Link"
+  },
+  {
    "child": 0,
    "collapsible": 1,
    "icon": "settings",

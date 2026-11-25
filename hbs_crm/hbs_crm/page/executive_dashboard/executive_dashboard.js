@@ -98,13 +98,18 @@ class HbsExecutiveDashboard {
 	formatDate(val) {
 		if (!val || val === '-' || val === 'None' || val === 'null') return '-';
 		let s = String(val).trim();
-		let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+		let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
 		if (m) {
-			return `${m[3]}-${m[2]}-${m[1]}`;
+			let d = m[3].padStart(2, '0');
+			let mo = m[2].padStart(2, '0');
+			return `${d}-${mo}-${m[1]}`;
 		}
-		let m2 = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/);
+		let m2 = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
 		if (m2) {
-			return `${m2[1]}-${m2[2]}-${m2[3]}`;
+			let d = m2[1].padStart(2, '0');
+			let mo = m2[2].padStart(2, '0');
+			let y = m2[3].length === 2 ? `20${m2[3]}` : m2[3];
+			return `${d}-${mo}-${y}`;
 		}
 		try {
 			let d = new Date(val);
@@ -239,6 +244,10 @@ class HbsExecutiveDashboard {
 								<div class="ed-stat-val val-won" id="kpi-tss-won">0</div>
 								<div class="ed-stat-label">${__('Renewed / Sold')}</div>
 							</div>
+							<div class="ed-stat-box" data-drill="tss_old_renewal" title="Click to view past-due renewals recovered">
+								<div class="ed-stat-val val-teal" id="kpi-tss-old-renewal">0</div>
+								<div class="ed-stat-label">${__('Old Renewal')}</div>
+							</div>
 							<div class="ed-stat-box" data-drill="tss_lost" title="Click to view lost renewals">
 								<div class="ed-stat-val val-lost" id="kpi-tss-lost">0</div>
 								<div class="ed-stat-label">${__('Lost')}</div>
@@ -271,6 +280,10 @@ class HbsExecutiveDashboard {
 							<div class="ed-stat-box" data-drill="transferred_tss_won" title="Click to view won/sold allocated renewals">
 								<div class="ed-stat-val val-won" id="kpi-transferred-tss-won">0</div>
 								<div class="ed-stat-label">${__('Won / Sold')}</div>
+							</div>
+							<div class="ed-stat-box" data-drill="transferred_tss_old_renewal" title="Click to view past-due allocated renewals recovered">
+								<div class="ed-stat-val val-teal" id="kpi-transferred-tss-old-renewal">0</div>
+								<div class="ed-stat-label">${__('Old Renewal')}</div>
 							</div>
 							<div class="ed-stat-box" data-drill="transferred_tss_lost" title="Click to view lost allocated renewals">
 								<div class="ed-stat-val val-lost" id="kpi-transferred-tss-lost">0</div>
@@ -631,6 +644,7 @@ class HbsExecutiveDashboard {
 		$('#kpi-tss-pending').text(t.pending || 0);
 		$('#kpi-tss-overdue').text(t.overdue || 0);
 		$('#kpi-tss-won').text(t.won || 0);
+		$('#kpi-tss-old-renewal').text(t.old_renewal || 0);
 		$('#kpi-tss-lost').text(t.lost || 0);
 
 		const at = this.data.transferred_tss || {};
@@ -638,6 +652,7 @@ class HbsExecutiveDashboard {
 		$('#kpi-transferred-tss-pending').text(at.pending || 0);
 		$('#kpi-transferred-tss-overdue').text(at.overdue || 0);
 		$('#kpi-transferred-tss-won').text(at.won || 0);
+		$('#kpi-transferred-tss-old-renewal').text(at.old_renewal || 0);
 		$('#kpi-transferred-tss-lost').text(at.lost || 0);
 
 		const s = this.data.sales || {};
@@ -1630,11 +1645,13 @@ class HbsExecutiveDashboard {
 			'tss_pending': { title: 'Pending Tally TSS Renewals', icon: 'fa fa-refresh', tag: 'SUBSCRIPTIONS', color: '#f59e0b' },
 			'tss_overdue': { title: 'Overdue Renewal Follow-ups', icon: 'fa fa-exclamation-circle', tag: 'SUBSCRIPTIONS', color: '#ef4444' },
 			'tss_won': { title: 'Renewed & Sold TSS Licenses', icon: 'fa fa-trophy', tag: 'SUBSCRIPTIONS', color: '#10b981' },
+			'tss_old_renewal': { title: 'Old Renewals Recovered (Past Due Renewed)', icon: 'fa fa-history', tag: 'SUBSCRIPTIONS', color: '#0d9488' },
 			'tss_lost': { title: 'Lost TSS Subscriptions', icon: 'fa fa-ban', tag: 'SUBSCRIPTIONS', color: '#64748b' },
 			'transferred_tss_all': { title: 'Monthly Allocated TSS Working (All)', icon: 'fa fa-tasks', tag: 'ALLOCATED TSS', color: '#6366f1' },
 			'transferred_tss_pending': { title: 'Allocated TSS - Pending', icon: 'fa fa-clock-o', tag: 'ALLOCATED TSS', color: '#f59e0b' },
 			'transferred_tss_overdue': { title: 'Allocated TSS - Overdue (10+ Days Inactive)', icon: 'fa fa-exclamation-circle', tag: 'ALLOCATED TSS', color: '#ef4444' },
 			'transferred_tss_won': { title: 'Allocated TSS - Won / Sold', icon: 'fa fa-trophy', tag: 'ALLOCATED TSS', color: '#10b981' },
+			'transferred_tss_old_renewal': { title: 'Allocated TSS - Old Renewal Recovered', icon: 'fa fa-history', tag: 'ALLOCATED TSS', color: '#0d9488' },
 			'transferred_tss_lost': { title: 'Allocated TSS - Lost', icon: 'fa fa-ban', tag: 'ALLOCATED TSS', color: '#64748b' },
 			'sales_all': { title: 'Sales Billing Transactions', icon: 'fa fa-line-chart', tag: 'REVENUE & COMM', color: '#10b981' },
 			'sales_billing': { title: 'Total Sales Billing', icon: 'fa fa-line-chart', tag: 'REVENUE & COMM', color: '#10b981' },

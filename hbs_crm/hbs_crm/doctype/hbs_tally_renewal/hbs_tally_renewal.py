@@ -227,6 +227,31 @@ class HbsTallyRenewal(Document):
 		self.calculate_totals()
 		self.validate_executive_permission()
 		self.validate_alteration_locks()
+
+		# Capture previous_tss_expiry_date and auto-stamp on manual expiry changes
+		if not self.is_new() and self.get_doc_before_save():
+			old_doc = self.get_doc_before_save()
+			old_exp = old_doc.acc_expiry_date
+			new_exp = self.acc_expiry_date
+			if old_exp and new_exp and str(old_exp) != str(new_exp):
+				if not self.previous_tss_expiry_date:
+					self.previous_tss_expiry_date = old_exp
+				try:
+					diff = frappe.utils.date_diff(new_exp, old_exp)
+				except Exception:
+					diff = 0
+				if diff > 90:
+					self.crm_status = "SOLD"
+					if not self.last_tss_renewal_date:
+						self.last_tss_renewal_date = frappe.utils.today()
+				if self.acc_expiry_date:
+					self.portal_expiry_date = self.acc_expiry_date
+
+		# Auto-stamp last_tss_renewal_date on SOLD / Won status
+		if (self.crm_status or "").strip().lower() in ("sold", "won", "renewed", "closed - won"):
+			if not self.last_tss_renewal_date or self.has_value_changed("crm_status"):
+				self.last_tss_renewal_date = frappe.utils.today()
+
 		self.sync_primary_contact_to_all_contacts()
 		self.record_remark_activity()
 		self.render_activity_html()
@@ -342,10 +367,12 @@ class HbsTallyRenewal(Document):
 		self.render_old_remarks_html()
 
 	def validate_executive_permission(self):
-		"""Ensure Executive 1 is defaulted on new docs."""
+		"""Ensure Executive 1 is defaulted on new docs and clear stale untagged Executive 2."""
 		if self.is_new() and not self.crm_ex_1:
 			user = frappe.session.user if frappe.session else "System"
 			self.crm_ex_1 = user
+		if self.crm_ex_1 and self.crm_ex_1.lower() != "untagged@hbsmail.in" and (self.crm_executive or "").lower() == "untagged@hbsmail.in":
+			self.crm_executive = None
 
 	def before_delete(self):
 		"""Prevent regular users from deleting Hbs Tally Renewal records.
@@ -645,58 +672,61 @@ class HbsTallyRenewal(Document):
 			self.owner = self.crm_ex_1
 
 		from hbs_crm.hbs_crm.activity_logger import log_executive_activity
-		user = self.crm_ex_1 or (frappe.session.user if frappe.session and frappe.session.user else "Administrator")
+		if getattr(self.flags, "in_calling_workspace", False):
+			user = frappe.session.user if frappe.session and frappe.session.user else (self.crm_ex_1 or "Administrator")
+		else:
+			user = self.crm_ex_1 or (frappe.session.user if frappe.session and frappe.session.user else "Administrator")
 
-		# 1. Remark logged
-		if getattr(self.flags, "remark_recorded", False) and getattr(self.flags, "recorded_remark_text", None):
+		before = self.get_doc_before_save()
+		has_remark = bool(getattr(self.flags, "remark_recorded", False) and getattr(self.flags, "recorded_remark_text", None))
+		status_changed = bool(before and self.has_value_changed("crm_status"))
+		fup_changed = bool(before and self.has_value_changed("follow_up_date") and self.follow_up_date)
+
+		if has_remark or status_changed or fup_changed:
+			detail_parts = []
+			act_type = None
+			status_before = None
+
+			if has_remark:
+				detail_parts.append(self.flags.recorded_remark_text)
+				self.flags.remark_recorded = False
+
+			if status_changed:
+				old_st = before.crm_status
+				new_st = self.crm_status
+				status_before = old_st
+				st_upper = (new_st or "").strip().upper()
+				if st_upper in ("WON", "RENEWED", "SOLD", "CLOSED - WON"):
+					act_type = "Deal Won"
+				elif st_upper in ("LOST", "CLOSED - LOST"):
+					act_type = "Deal Lost"
+				else:
+					act_type = act_type or "Status Change"
+				detail_parts.append(f"Status: {old_st} ➔ {new_st}")
+
+			if fup_changed:
+				old_fu = before.follow_up_date
+				new_fu = self.follow_up_date
+				detail_parts.append(f"Follow-up: {new_fu}" + (f" (was {old_fu})" if old_fu else ""))
+
+			if not act_type:
+				if has_remark:
+					act_type = "Follow-up Remark"
+				else:
+					act_type = "Follow-up Rescheduled"
+
 			log_executive_activity(
 				reference_doctype="Hbs Tally Renewal",
 				reference_name=self.name,
-				activity_type="Follow-up Remark",
-				details=self.flags.recorded_remark_text,
+				activity_type=act_type,
+				details=" | ".join(detail_parts),
 				party_name=self.cc_acc_name,
 				user=user,
 				contact_person=self.cc_contact,
 				contact_phone=self.cc_mobile or self.cc_phone,
 				follow_up_date=self.follow_up_date,
-				status_after=self.crm_status
-			)
-			self.flags.remark_recorded = False
-
-		# 2. Status changed
-		if self.get_doc_before_save() and self.has_value_changed("crm_status"):
-			old_st = self.get_doc_before_save().crm_status
-			new_st = self.crm_status
-			st_upper = (new_st or "").strip().upper()
-			act_type = "Deal Won" if st_upper in ("WON", "RENEWED", "SOLD") else ("Deal Lost" if st_upper in ("LOST", "CLOSED - LOST") else "Status Change")
-			log_executive_activity(
-				reference_doctype="Hbs Tally Renewal",
-				reference_name=self.name,
-				activity_type=act_type,
-				details=f"Renewal status changed: {old_st} ➔ {new_st}",
-				party_name=self.cc_acc_name,
-				user=user,
-				contact_person=self.cc_contact,
-				contact_phone=self.cc_mobile or self.cc_phone,
-				status_before=old_st,
-				status_after=new_st
-			)
-
-		# 3. Follow-up date rescheduled
-		if self.get_doc_before_save() and self.has_value_changed("follow_up_date") and self.follow_up_date:
-			old_fu = self.get_doc_before_save().follow_up_date
-			new_fu = self.follow_up_date
-			log_executive_activity(
-				reference_doctype="Hbs Tally Renewal",
-				reference_name=self.name,
-				activity_type="Follow-up Rescheduled",
-				details=f"Follow-up date moved to {new_fu}" + (f" (was {old_fu})" if old_fu else ""),
-				party_name=self.cc_acc_name,
-				user=user,
-				contact_person=self.cc_contact,
-				contact_phone=self.cc_mobile or self.cc_phone,
-				follow_up_date=new_fu,
-				status_after=self.crm_status
+				status_before=status_before,
+				status_after=self.crm_status,
 			)
 
 
@@ -1206,11 +1236,14 @@ def assign_executive(name=None, names=None, executive_1=None, executive=None, ex
 
 
 @frappe.whitelist()
-def bulk_update_renewal_fields(names, updates=None, remark=None, quote_item=None):
+def bulk_update_renewal_fields(names, updates=None, remark=None, quote_item=None, clear_calling=0, skip_assigned_calling=0):
 	"""Bulk or quick update fields on Hbs Tally Renewal records (Owner / Admin only)."""
 	user = frappe.session.user if frappe.session else "System"
 	if not is_owner_or_admin(user):
 		frappe.throw(_("Only Owner and Administrator can update these records."), title=_("Permission Denied"))
+
+	clear_calling_flag = frappe.utils.cint(clear_calling)
+	skip_assigned_flag = frappe.utils.cint(skip_assigned_calling)
 
 	target_names = []
 	if names:
@@ -1236,11 +1269,16 @@ def bulk_update_renewal_fields(names, updates=None, remark=None, quote_item=None
 			allowed_fields = {
 				"crm_status", "crm_stage", "crm_ref",
 				"follow_up_date", "last_remarks_date", "last_remark",
-				"crm_ex_1", "crm_executive", "data_transfer_date"
+				"crm_ex_1", "crm_executive", "data_transfer_date", "last_tss_renewal_date",
+				"calling_executive", "calling_visible_date"
 			}
 			for k, v in updates.items():
 				if k in allowed_fields and v is not None and str(v).strip() != "":
 					update_dict[k] = v
+
+	if clear_calling_flag:
+		update_dict["calling_executive"] = None
+		update_dict["calling_visible_date"] = None
 
 	remark_text = str(remark).strip() if remark else ""
 	quote_item = str(quote_item).strip() if quote_item else ""
@@ -1266,13 +1304,39 @@ def bulk_update_renewal_fields(names, updates=None, remark=None, quote_item=None
 		if not prod:
 			frappe.throw(_("Selected Quote Product {0} not found.").format(quote_item))
 
+	active_assigned_set = set()
+	if skip_assigned_flag and not clear_calling_flag and ("calling_executive" in update_dict or "calling_visible_date" in update_dict):
+		active_rows = frappe.db.sql(
+			"""
+			SELECT name FROM `tabHbs Tally Renewal`
+			WHERE name IN %s
+			  AND IFNULL(calling_executive, '') != ''
+			  AND calling_visible_date IS NOT NULL
+			  AND calling_visible_date > %s
+			""",
+			(tuple(target_names), frappe.utils.today()),
+			as_dict=True,
+		)
+		active_assigned_set = {str(r.name) for r in active_rows}
+
+	updated_records = 0
+	skipped_assigned = 0
+
 	for name in target_names:
+		row_updates = dict(update_dict)
+		if str(name) in active_assigned_set:
+			row_updates.pop("calling_executive", None)
+			row_updates.pop("calling_visible_date", None)
+			skipped_assigned += 1
+			if not row_updates and not remark_text and not quote_item:
+				continue
+
 		if remark_text or quote_item:
 			doc = frappe.get_doc("Hbs Tally Renewal", name)
-			for k, v in update_dict.items():
+			for k, v in row_updates.items():
 				setattr(doc, k, v)
-			if "crm_ex_1" in update_dict:
-				doc.owner = update_dict["crm_ex_1"]
+			if "crm_ex_1" in row_updates:
+				doc.owner = row_updates["crm_ex_1"]
 
 			if quote_item and prod:
 				doc.set("items", [])
@@ -1327,7 +1391,7 @@ def bulk_update_renewal_fields(names, updates=None, remark=None, quote_item=None
 			doc.flags.in_follow_up = True
 			doc.save(ignore_permissions=True)
 		else:
-			doc_updates = dict(update_dict)
+			doc_updates = dict(row_updates)
 			if "crm_ex_1" in doc_updates:
 				doc_updates["owner"] = doc_updates["crm_ex_1"]
 			if "last_remarks_date" in doc_updates:
@@ -1335,19 +1399,23 @@ def bulk_update_renewal_fields(names, updates=None, remark=None, quote_item=None
 			elif "last_remark" in doc_updates and "last_remarks_date" not in doc_updates:
 				doc_updates["last_remarks_date"] = frappe.utils.nowdate()
 				doc_updates["contact_on"] = doc_updates["last_remarks_date"]
+			if (doc_updates.get("crm_status") or "").strip().lower() in ("sold", "won", "renewed", "closed - won"):
+				if "last_tss_renewal_date" not in doc_updates:
+					doc_updates["last_tss_renewal_date"] = frappe.utils.today()
 			doc_updates["last_updated"] = frappe.utils.nowdate()
 			frappe.db.set_value("Hbs Tally Renewal", name, doc_updates, update_modified=True)
+		updated_records += 1
 
-		if "data_transfer_date" in update_dict:
+		if "data_transfer_date" in row_updates:
 			try:
 				from hbs_crm.hbs_crm.activity_logger import log_executive_activity
 				party = frappe.db.get_value("Hbs Tally Renewal", name, ["cc_acc_name", "portal_acc_name"], as_dict=True)
 				p_name = (party.cc_acc_name or party.portal_acc_name) if party else None
-				details_msg = f"Data transfer date set to {update_dict['data_transfer_date']}."
-				if update_dict.get("crm_ex_1"):
-					details_msg += f" Assigned Executive 1: {update_dict['crm_ex_1']}."
-				if update_dict.get("crm_executive"):
-					details_msg += f" Executive 2: {update_dict['crm_executive']}."
+				details_msg = f"Data transfer date set to {row_updates['data_transfer_date']}."
+				if row_updates.get("crm_ex_1"):
+					details_msg += f" Assigned Executive 1: {row_updates['crm_ex_1']}."
+				if row_updates.get("crm_executive"):
+					details_msg += f" Executive 2: {row_updates['crm_executive']}."
 				log_executive_activity(
 					reference_doctype="Hbs Tally Renewal",
 					reference_name=name,
@@ -1360,10 +1428,62 @@ def bulk_update_renewal_fields(names, updates=None, remark=None, quote_item=None
 				pass
 
 	frappe.db.commit()
+	msg = _("Successfully updated {0} record(s).").format(updated_records)
+	if skipped_assigned:
+		msg += " " + _("Skipped calling re-assignment on {0} already-assigned record(s).").format(skipped_assigned)
 	return {
 		"status": "success",
-		"message": _("Successfully updated {0} record(s).").format(len(target_names))
+		"message": msg,
+		"updated_count": updated_records,
+		"skipped_assigned": skipped_assigned,
 	}
+
+
+@frappe.whitelist()
+def get_calling_distribution_summary(selected_names=None):
+	"""Return active calling assignment counts (today < calling_visible_date) per executive, plus conflicts for selected_names."""
+	user = frappe.session.user if frappe.session else "System"
+	if not is_owner_or_admin(user):
+		role_type = frappe.db.get_value("Hbs User Hierarchy", {"user": user}, "role_type")
+		if role_type not in ("Manager", "Owner"):
+			frappe.throw(_("Permission Denied"), frappe.PermissionError)
+
+	from hbs_crm.hbs_crm.calling_workspace_api import get_calling_exec_summary
+
+	today = frappe.utils.today()
+	rows = get_calling_exec_summary(
+		"COALESCE(r.isdeleted, 0) = 0 AND IFNULL(r.calling_executive, '') != '' AND r.calling_visible_date IS NOT NULL AND r.calling_visible_date > %s",
+		[today],
+	)
+
+	conflicts = []
+	names_list = []
+	if selected_names:
+		if isinstance(selected_names, str):
+			try:
+				names_list = json.loads(selected_names)
+			except Exception:
+				names_list = []
+		elif isinstance(selected_names, list):
+			names_list = selected_names
+
+	if names_list:
+		conflicts = frappe.db.sql("""
+			SELECT
+				r.calling_executive as executive,
+				COALESCE(u.full_name, r.calling_executive) as full_name,
+				COUNT(1) as count
+			FROM `tabHbs Tally Renewal` r
+			LEFT JOIN `tabUser` u ON u.name = r.calling_executive
+			WHERE r.name IN %s
+			  AND IFNULL(r.calling_executive, '') != ''
+			  AND r.calling_visible_date IS NOT NULL
+			  AND r.calling_visible_date > %s
+			GROUP BY r.calling_executive, u.full_name
+			ORDER BY count DESC
+		""", (tuple(names_list), today), as_dict=True)
+
+	return {"summary": rows, "conflicts": conflicts}
 
 
 @frappe.whitelist()
@@ -3110,7 +3230,7 @@ def update_master_data_from_excel(file_url):
 	# Pre-fetch existing renewals in memory: PURELY MATCH ON TALLY SERIAL NUMBER
 	existing_records = frappe.db.sql(
 		"""
-		SELECT `name`, `tally_serial`, `tss_tally_serial`, `cc_acc_name`, `portal_acc_name`, `acc_expiry_date`, `address`, `portal_address`, `release`, `tally_version`, `product_ver`, `state`
+		SELECT `name`, `tally_serial`, `tss_tally_serial`, `cc_acc_name`, `portal_acc_name`, `acc_expiry_date`, `previous_tss_expiry_date`, `last_tss_renewal_date`, `crm_status`, `crm_ex_1`, `address`, `portal_address`, `release`, `tally_version`, `product_ver`, `state`
 		FROM `tabHbs Tally Renewal`
 		""",
 		as_dict=True
@@ -3252,8 +3372,52 @@ def update_master_data_from_excel(file_url):
 			p_exp = safe_date(r[col_expiry])
 			if p_exp:
 				updates["portal_expiry_date"] = p_exp
-				if not target_rec or not target_rec.acc_expiry_date:
-					updates["acc_expiry_date"] = p_exp
+				old_expiry = (target_rec.acc_expiry_date or target_rec.get("portal_expiry_date")) if target_rec else None
+				if old_expiry:
+					try:
+						diff_days = frappe.utils.date_diff(p_exp, old_expiry)
+					except Exception:
+						diff_days = 0
+
+					if diff_days > 90:
+						# Extended by > 3 months: Auto-mark as SOLD / Won
+						updates["previous_tss_expiry_date"] = str(old_expiry)
+						updates["crm_status"] = "SOLD"
+						if not target_rec.get("last_tss_renewal_date"):
+							updates["last_tss_renewal_date"] = frappe.utils.today()
+						updates["acc_expiry_date"] = p_exp
+
+						if doc_name:
+							try:
+								from hbs_crm.hbs_crm.activity_logger import log_executive_activity
+								activity_user = target_rec.get("crm_ex_1") or user
+								log_msg = f"Auto-Renewed via Excel Update (Expiry extended from {old_expiry} to {p_exp})"
+								log_executive_activity(
+									reference_doctype="Hbs Tally Renewal",
+									reference_name=doc_name,
+									activity_type="Deal Won",
+									details=log_msg,
+									user=activity_user,
+									party_name=party_display,
+									status_before=target_rec.get("crm_status"),
+									status_after="SOLD"
+								)
+								child_act = frappe.new_doc("Hbs Lead Activity")
+								child_act.parent = doc_name
+								child_act.parenttype = "Hbs Tally Renewal"
+								child_act.parentfield = "custom_activities"
+								child_act.user = activity_user
+								child_act.date_time = frappe.utils.now_datetime()
+								child_act.remark = log_msg
+								child_act.insert(ignore_permissions=True)
+							except Exception:
+								pass
+					else:
+						if not target_rec.acc_expiry_date:
+							updates["acc_expiry_date"] = p_exp
+				else:
+					if not target_rec or not target_rec.acc_expiry_date:
+						updates["acc_expiry_date"] = p_exp
 
 		# 3. Release & Tally Version & Product Version
 		if col_release is not None and col_release < len(r) and r[col_release]:
@@ -3413,7 +3577,6 @@ def update_master_data_from_excel(file_url):
 				new_doc.tss_tally_serial = lookup_key
 				new_doc.customer_serial = lookup_key
 				new_doc.crm_ex_1 = untagged_user
-				new_doc.crm_executive = untagged_user
 				new_doc.owner = untagged_user
 				for k, v in updates.items():
 					setattr(new_doc, k, v)

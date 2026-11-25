@@ -483,6 +483,7 @@
 .val-overdue { color: #dc2626; }
 .val-generated { color: #7c3aed; }
 .val-won { color: #059669; }
+.val-teal { color: #0d9488; }
 .val-lost { color: #64748b; }
 .val-sales { color: #059669; font-family: 'JetBrains Mono', monospace; font-size: 15px; }
 .val-credit { color: #d97706; font-family: 'JetBrains Mono', monospace; font-size: 15px; }
