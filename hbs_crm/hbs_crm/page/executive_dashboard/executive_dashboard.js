@@ -1080,7 +1080,6 @@ class HbsExecutiveDashboard {
 							<tr>
 								<th>${__('Executive')}</th>
 								<th class="text-center" style="width:120px;">${__('Daily Status')}</th>
-								<th class="text-right" style="width:95px;">${__('App Time')}</th>
 								<th class="text-right" style="width:85px;">${__('Actions')}</th>
 								<th class="text-right" style="width:85px;">${__('New Leads')}</th>
 								<th class="text-right" style="width:85px;">${__('Follow-ups')}</th>
@@ -1093,7 +1092,7 @@ class HbsExecutiveDashboard {
 						</thead>
 						<tbody>
 							${scorecard.length === 0 ? `
-								<tr><td colspan="11" class="text-center py-4 text-muted">${__('No executive records found for this date.')}</td></tr>
+								<tr><td colspan="10" class="text-center py-4 text-muted">${__('No executive records found for this date.')}</td></tr>
 							` : scorecard.map(s => `
 								<tr class="ed-scorecard-row-clickable" data-user="${frappe.utils.escape_html(s.user)}" data-name="${frappe.utils.escape_html(s.user_name || s.user)}">
 									<td>
@@ -1107,7 +1106,6 @@ class HbsExecutiveDashboard {
 											<span class="ed-badge-active"><i class="fa fa-check-circle"></i> ${__('Active')}</span>
 										`}
 									</td>
-									<td class="text-right ${s.app_time_seconds > 0 ? 'text-primary font-weight-bold' : 'text-muted'}" style="font-family:'JetBrains Mono', monospace;">${me.formatDuration(s.app_time_seconds)}</td>
 									<td class="text-right" style="font-weight:700;">${s.total_actions}</td>
 									<td class="text-right ${s.new_leads > 0 ? 'text-success font-weight-bold' : 'text-muted'}">${s.new_leads || 0}</td>
 									<td class="text-right">${s.followups}</td>
@@ -1238,14 +1236,8 @@ class HbsExecutiveDashboard {
 				const allRows = sheetData.timeline || [];
 				const hourly = sheetData.hourly || [];
 				const kpi = sheetData.kpis || {};
-				const pageVisits = sheetData.page_visits || [];
-				const totalAppSecs = pageVisits.reduce((acc, p) => acc + parseInt(p.active_seconds || 0, 10), 0);
-				const maxPageSecs = pageVisits.reduce((mx, p) => Math.max(mx, parseInt(p.active_seconds || 0, 10)), 1);
 
 				modalHtml.find('#ed-sheet-total-acts').text(allRows.length);
-				modalHtml.find('#ed-sheet-hours-chip').before(`
-					<span class="ed-modal-stat-chip ed-chip-app-time"><i class="fa fa-laptop text-primary"></i> App Time: <b>${me.formatDuration(totalAppSecs)}</b></span>
-				`);
 				
 				// Calculate new leads count
 				const newLeadsCount = allRows.filter(x => x.activity_type === 'New Lead Created').length;
@@ -1345,39 +1337,6 @@ class HbsExecutiveDashboard {
 									`;
 								}).join('')}
 							</div>
-						</div>
-
-						<!-- Pages Visited & Active Screen Time Breakdown -->
-						<div class="ed-page-usage-card">
-							<div class="ed-hourly-header">
-								<span class="ed-hourly-title">
-									<i class="fa fa-desktop text-primary"></i> ${__('Pages Visited & Active Screen Time')}
-									<small class="text-muted">(${pageVisits.length} ${pageVisits.length === 1 ? 'screen' : 'screens'}, ${me.formatDuration(totalAppSecs)} active)</small>
-								</span>
-								<span class="ed-hourly-sub">${__('Focused time only (pauses when idle > 2m or tab hidden)')}</span>
-							</div>
-							${pageVisits.length === 0 ? `
-								<div class="text-muted" style="font-size:12px; padding:6px 0;">${__('No page visits tracked for this date yet.')}</div>
-							` : `
-								<div class="ed-page-usage-list">
-									${pageVisits.map(pv => {
-										const pct = maxPageSecs > 0 ? Math.max(4, Math.round((parseInt(pv.active_seconds || 0, 10) / maxPageSecs) * 100)) : 0;
-										return `
-											<div class="ed-page-usage-row">
-												<div class="ed-page-usage-name">
-													<strong>${frappe.utils.escape_html(pv.page_name || pv.page_route)}</strong>
-													<span class="ed-page-visit-pill">${pv.visit_count || 0} ${pv.visit_count === 1 ? 'visit' : 'visits'}</span>
-												</div>
-												<div class="ed-page-usage-bar-wrap">
-													<div class="ed-page-usage-bar" style="width:${pct}%;"></div>
-												</div>
-												<div class="ed-page-usage-window">${me.formatTime(pv.first_visit_time)} &rarr; ${me.formatTime(pv.last_visit_time)}</div>
-												<div class="ed-page-usage-time">${me.formatDuration(pv.active_seconds)}</div>
-											</div>
-										`;
-									}).join('')}
-								</div>
-							`}
 						</div>
 
 						<!-- In-Modal Filter & Search Toolbar -->

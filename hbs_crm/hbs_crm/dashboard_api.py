@@ -1307,36 +1307,7 @@ def get_executive_daily_activities(date=None, executive=None, activity_type=None
 			})
 
 	# 6. Page Visit & Active Screen Time Aggregation (single indexed query)
-	pv_conds = ["visit_date = %s", "user != 'Administrator'"]
-	pv_params = [target_date]
-	if not is_admin:
-		pv_conds.append("user IN %s")
-		pv_params.append(tuple(allowed_subordinates or [user]))
-
-	app_time_rows = frappe.db.sql(f"""
-		SELECT user, COALESCE(SUM(active_seconds), 0) as total_secs
-		FROM `tabHbs Page Visit Log`
-		WHERE {" AND ".join(pv_conds)}
-		GROUP BY user
-	""", tuple(pv_params), as_dict=True)
-	app_time_map = {r["user"]: cint(r["total_secs"]) for r in app_time_rows}
-
-	for r in team_scorecard:
-		r["app_time_seconds"] = app_time_map.get(r["user"], 0)
-
-	page_visits = []
-	if executive and executive.strip() and executive != "ALL":
-		target_execs = [executive.strip()] if is_admin else (
-			[executive.strip()] if executive.strip() in (allowed_subordinates or []) else (allowed_subordinates or [user])
-		)
-		page_visits = frappe.db.sql("""
-			SELECT page_name, page_route, active_seconds, visit_count, first_visit_time, last_visit_time
-			FROM `tabHbs Page Visit Log`
-			WHERE visit_date = %s AND user IN %s
-			ORDER BY active_seconds DESC, visit_count DESC
-		""", (target_date, tuple(target_execs)), as_dict=True)
-
-	team_scorecard.sort(key=lambda x: (-x["total_actions"], -x["app_time_seconds"], str(x["user_name"])))
+	team_scorecard.sort(key=lambda x: (-x["total_actions"], str(x["user_name"])))
 
 	return {
 		"date": str(target_date),
@@ -1345,6 +1316,5 @@ def get_executive_daily_activities(date=None, executive=None, activity_type=None
 		"hourly": hourly_data,
 		"timeline": rows,
 		"executives": exec_rows,
-		"scorecard": team_scorecard,
-		"page_visits": page_visits
+		"scorecard": team_scorecard
 	}
