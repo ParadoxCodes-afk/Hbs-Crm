@@ -633,7 +633,7 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 			}, __("Operations"));
 
 			// --- UPDATE MASTER DATA (Customer Serials Report / Portal Updation) ---
-			listview.page.add_inner_button(__("🔄 Update Master Data"), () => {
+			listview.page.add_inner_button(__("🔄 Portal Data Update"), () => {
 				open_update_master_data_dialog(listview);
 			}, __("Operations"));
 
@@ -1580,7 +1580,7 @@ function open_owner_bulk_edit_dialog(listview) {
 		let skip_conflicts = !!d.get_value("skip_assigned_calling");
 		let total_conflicts = calling_conflicts.reduce((acc, c) => acc + (c.count || 0), 0);
 
-		let html = `<div style="font-weight: 600; margin-bottom: 6px; color: #0f172a;">Active Calling Assignments (today &lt; Visible Till):</div>`;
+		let html = `<div style="font-weight: 600; margin-bottom: 6px; color: #0f172a;">Active Calling Assignments:</div>`;
 		if (!calling_summary_rows.length) {
 			html += `<span class="text-muted">No active calling assignments yet.</span>`;
 		} else {
