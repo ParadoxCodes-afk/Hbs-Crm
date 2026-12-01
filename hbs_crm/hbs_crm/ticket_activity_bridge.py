@@ -58,7 +58,13 @@ def on_ticket_update(doc, method=None):
 		row_status = (getattr(r, "status", None) or doc.status or "").strip().upper()
 		act_type = "Ticket Resolved" if row_status == "COMPLETED" else "Follow-up Remark"
 		if act_type == "Ticket Resolved":
-			actor = doc.executive2 or doc.executive or getattr(r, "updated_by", None) or "Administrator"
+			actor = (
+				getattr(r, "updated_by", None)
+				or (frappe.session.user if frappe.session and frappe.session.user else None)
+				or doc.executive2
+				or doc.executive
+				or "Administrator"
+			)
 		else:
 			actor = (
 				getattr(r, "updated_by", None)
@@ -95,7 +101,12 @@ def on_ticket_update(doc, method=None):
 		new_st = (doc.status or "").strip().upper()
 		act_type = "Ticket Resolved" if new_st == "COMPLETED" else "Status Change"
 		if act_type == "Ticket Resolved":
-			actor = doc.executive2 or doc.executive or (frappe.session.user if frappe.session and frappe.session.user else None) or "Administrator"
+			actor = (
+				(frappe.session.user if frappe.session and frappe.session.user else None)
+				or doc.executive2
+				or doc.executive
+				or "Administrator"
+			)
 		else:
 			actor = (
 				(frappe.session.user if frappe.session and frappe.session.user else None)

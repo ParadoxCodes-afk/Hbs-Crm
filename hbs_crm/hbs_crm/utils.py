@@ -14,34 +14,10 @@ def has_app_permission():
 # hbs_tally_renewal (and the lead executive summary report).
 # ---------------------------------------------------------------------------
 
-def is_owner_or_admin(user=None):
-	"""True if user is Administrator/System, has System Manager role, or is Owner in Hbs User Hierarchy."""
-	if not user:
-		user = frappe.session.user if frappe.session else "Administrator"
-	if user in ("Administrator", "System"):
-		return True
-	if "System Manager" in frappe.get_roles(user):
-		return True
-	role_type = frappe.db.get_value("Hbs User Hierarchy", {"user": user}, "role_type")
-	return role_type == "Owner"
-
-
-def is_admin_owner_or_manager(user=None):
-	"""True if user is Admin, Owner, Manager in hierarchy, or the default lead owner in CRM Settings."""
-	user = user or (frappe.session.user if frappe.session else "Administrator")
-	if not user or user in ("Administrator", "System"):
-		return True
-	user_roles = frappe.get_roles(user) if hasattr(frappe, "get_roles") else []
-	admin_roles = ["System Manager", "Administrator", "HBS Admin", "hbs admin", "Owner", "owner", "Hbs Owner"]
-	if any(r in user_roles for r in admin_roles):
-		return True
-	role_type = frappe.db.get_value("Hbs User Hierarchy", {"user": user}, "role_type")
-	if role_type in ("Owner", "Manager"):
-		return True
-	default_owner = frappe.db.get_single_value("Hbs CRM Settings", "default_lead_owner")
-	if default_owner and default_owner == user:
-		return True
-	return False
+from hbs_crm.hbs_crm.services.access_policy import (
+	is_admin_or_manager as is_admin_owner_or_manager,
+	is_owner_or_admin,
+)
 
 
 def get_subordinates_from_hierarchy(user, visited=None, is_root=True):

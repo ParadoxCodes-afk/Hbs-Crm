@@ -1,0 +1,157 @@
+.cis-wrap {
+	padding: 14px 18px 32px;
+	max-width: 100%;
+}
+
+.cis-stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	margin-bottom: 12px;
+}
+
+.cis-stat-pill {
+	background: #ffffff;
+	border: 1px solid #e2e8f0;
+	border-radius: 8px;
+	padding: 8px 14px;
+	font-size: 12px;
+	color: #475569;
+}
+
+.cis-stat-pill b {
+	font-size: 14px;
+	color: #0f172a;
+	margin-left: 4px;
+}
+
+.cis-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+	background: #ffffff;
+	border: 1px solid #e2e8f0;
+	border-radius: 8px;
+	padding: 10px 12px;
+	margin-bottom: 12px;
+}
+
+.cis-toolbar .form-control {
+	height: 32px;
+	font-size: 12px;
+}
+
+.cis-grid-wrap {
+	background: #ffffff;
+	border: 1px solid #cbd5e1;
+	border-radius: 8px;
+	overflow: auto;
+	max-height: 72vh;
+}
+
+.cis-grid {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 12px;
+}
+
+.cis-grid th {
+	position: sticky;
+	top: 0;
+	z-index: 2;
+	background: #f1f5f9;
+	color: #334155;
+	font-weight: 700;
+	font-size: 11px;
+	text-transform: uppercase;
+	padding: 8px 8px;
+	border: 1px solid #cbd5e1;
+	white-space: nowrap;
+}
+
+.cis-grid td {
+	border: 1px solid #e2e8f0;
+	padding: 0;
+	vertical-align: middle;
+	background: #ffffff;
+}
+
+.cis-grid tr:hover td {
+	background: #f8fafc;
+}
+
+.cis-cell-input,
+.cis-cell-select {
+	width: 100%;
+	min-width: 90px;
+	height: 30px;
+	border: none;
+	outline: none;
+	background: transparent;
+	padding: 4px 7px;
+	font-size: 12px;
+	color: #0f172a;
+}
+
+.cis-cell-input:focus,
+.cis-cell-select:focus {
+	background: #eff6ff;
+	box-shadow: inset 0 0 0 2px #3b82f6;
+}
+
+.cis-grid td.cis-cell-ro {
+	padding: 5px 10px;
+	color: #475569;
+	background: #f8fafc;
+	white-space: nowrap;
+	font-weight: 600;
+}
+
+.cis-cell-center {
+	text-align: center !important;
+}
+
+.cis-cell-num {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+.cis-row-terminated td {
+	background: #fef2f2 !important;
+}
+
+.cis-users-terminated {
+	color: #dc2626 !important;
+	font-weight: 700 !important;
+	text-align: center !important;
+}
+
+input[list="cis-users-options"]::-webkit-calendar-picker-indicator {
+	display: none !important;
+}
+
+.cis-ram-neg {
+	color: #dc2626 !important;
+	background: #fef2f2 !important;
+	font-weight: 700 !important;
+}
+
+.cis-row-link {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	color: #1d4ed8;
+	font-weight: 700;
+	text-decoration: none;
+	padding: 4px 6px;
+}
+
+.cis-row-link:hover {
+	text-decoration: underline;
+}
+
+.cis-cell-saved {
+	background: #dcfce7 !important;
+	transition: background 0.6s ease;
+}

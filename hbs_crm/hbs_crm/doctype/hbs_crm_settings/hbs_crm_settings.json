@@ -26,7 +26,9 @@
   "outstanding_settings_section",
   "outstanding_statuses",
   "billing_settings_section",
-  "billing_executive_email"
+  "billing_executive_email",
+  "cloud_ip_section",
+  "cloud_ip_allowed_users"
  ],
  "fields": [
   {
@@ -168,6 +170,18 @@
    "fieldname": "billing_executive_email",
    "fieldtype": "Data",
    "label": "Billing Executive Mail ID"
+  },
+  {
+   "fieldname": "cloud_ip_section",
+   "fieldtype": "Section Break",
+   "label": "Cloud IP Access Control"
+  },
+  {
+   "description": "Users listed here (in addition to Owner & Administrator) can view and edit Cloud IP Master, Hbs Cloud IP, and Cloud IP Sheet.",
+   "fieldname": "cloud_ip_allowed_users",
+   "fieldtype": "Table",
+   "label": "Cloud IP Allowed Users",
+   "options": "Hbs Cloud IP User"
   }
  ],
  "issingle": 1,

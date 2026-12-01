@@ -1,0 +1,30 @@
+{
+ "content": null,
+ "creation": "2026-11-26 22:26:00.000000",
+ "docstatus": 0,
+ "doctype": "Page",
+ "icon": "fa fa-server",
+ "idx": 0,
+ "modified": "2026-11-26 22:26:00.000000",
+ "modified_by": "Administrator",
+ "module": "Hbs Crm",
+ "name": "cloud-ip-sheet",
+ "owner": "Administrator",
+ "page_name": "cloud-ip-sheet",
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Sales Manager"
+  },
+  {
+   "role": "Sales User"
+  }
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Cloud IP Sheet"
+}

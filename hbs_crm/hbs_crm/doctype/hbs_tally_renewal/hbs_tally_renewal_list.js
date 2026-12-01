@@ -37,6 +37,7 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 			}
 		}
 		attach_serial_remarks_and_preview(listview);
+		apply_expiry_row_colors(listview);
 
 		let $calling_sel = listview.page.main.find(".tss-calling-filter-select");
 		if ($calling_sel.length && listview.filter_area) {
@@ -62,6 +63,18 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 				display: none !important;
 				visibility: hidden !important;
 				pointer-events: none !important;
+			}
+			.list-row-container.tss-exp-green,
+			.list-row-container.tss-exp-green > .list-row {
+				background-color: #d1fae5 !important;
+			}
+			.list-row-container.tss-exp-blue,
+			.list-row-container.tss-exp-blue > .list-row {
+				background-color: #dbeafe !important;
+			}
+			.list-row-container.tss-exp-red,
+			.list-row-container.tss-exp-red > .list-row {
+				background-color: #fee2e2 !important;
 			}
 			.frappe-list[data-doctype="Hbs Tally Renewal"] .list-row-col.license,
 			.list-view[data-doctype="Hbs Tally Renewal"] .list-row-col.license {
@@ -102,6 +115,8 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 		]) || frappe.session.user === "Administrator" || !!(window._hbs_user_hierarchy_info && window._hbs_user_hierarchy_info.is_manager);
 		let default_followup_date = frappe.datetime.get_today();
 		let default_cutoff_date = moment().endOf("month").format("YYYY-MM-DD");
+		let default_expiry_start = moment().startOf("month").format("YYYY-MM-DD");
+		let default_expiry_end = moment().add(1, "month").date(10).format("YYYY-MM-DD");
 
 		// Render custom Date input + Calling filter in toolbar
 		listview.page.main.find(".tss-expiry-cutoff-wrapper").remove();
@@ -431,7 +446,7 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 					let default_renewal_filters = [
 						["Hbs Tally Renewal", "crm_status", "=", "PENDING"],
 						["Hbs Tally Renewal", "follow_up_date", "<=", current_date],
-						["Hbs Tally Renewal", "acc_expiry_date", "<=", default_cutoff_date]
+						["Hbs Tally Renewal", "acc_expiry_date", "Between", [default_expiry_start, default_expiry_end]]
 					];
 
 					listview.filter_area.clear(false, false).then(() => {
@@ -460,7 +475,7 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 				to_add.push(["Hbs Tally Renewal", "follow_up_date", "<=", current_date]);
 			}
 			if (!has_expiry) {
-				to_add.push(["Hbs Tally Renewal", "acc_expiry_date", "<=", default_cutoff_date]);
+				to_add.push(["Hbs Tally Renewal", "acc_expiry_date", "Between", [default_expiry_start, default_expiry_end]]);
 			}
 
 			if (to_add.length) {
@@ -1982,7 +1997,7 @@ function start_portal_batch_sync_dialog(listview, names) {
 		return;
 	}
 
-	const BATCH_SIZE = 50;
+	const BATCH_SIZE = 100;
 	let batches = [];
 	for (let i = 0; i < names.length; i += BATCH_SIZE) {
 		batches.push(names.slice(i, i + BATCH_SIZE));
@@ -1997,6 +2012,8 @@ function start_portal_batch_sync_dialog(listview, names) {
 	let total_fields = 0;
 	let is_stopped = false;
 	let is_running = true;
+	let active_filter = "all";
+	let all_sync_rows = [];
 
 	let d = new frappe.ui.Dialog({
 		title: __("🔄 Tally Portal API Batch Sync"),
@@ -2028,11 +2045,11 @@ function start_portal_batch_sync_dialog(listview, names) {
 						</div>
 
 						<div style="display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap;">
-							<div style="flex: 1; min-width: 100px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 12px; text-align: center;">
+							<div class="sync-kpi-card" data-sync-filter="all" title="${__('Click to show all')}" style="flex: 1; min-width: 100px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 12px; text-align: center; cursor: pointer; box-shadow: 0 0 0 2px #3b82f6;">
 								<div class="sync-metric-total" style="font-size: 20px; font-weight: bold; color: #1e293b;">${total_records}</div>
 								<div style="font-size: 11px; color: #64748b; font-weight: 600;">${__('Total')}</div>
 							</div>
-							<div style="flex: 1; min-width: 100px; background-color: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 6px; padding: 8px 12px; text-align: center;">
+							<div class="sync-kpi-card" data-sync-filter="success" title="${__('Click to show synced only')}" style="flex: 1; min-width: 100px; background-color: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 6px; padding: 8px 12px; text-align: center; cursor: pointer;">
 								<div class="sync-metric-synced" style="font-size: 20px; font-weight: bold; color: #065f46;">0</div>
 								<div style="font-size: 11px; color: #047857; font-weight: 600;">${__('Synced')}</div>
 							</div>
@@ -2040,7 +2057,7 @@ function start_portal_batch_sync_dialog(listview, names) {
 								<div class="sync-metric-fields" style="font-size: 20px; font-weight: bold; color: #1e40af;">0</div>
 								<div style="font-size: 11px; color: #1d4ed8; font-weight: 600;">${__('Fields Updated')}</div>
 							</div>
-							<div style="flex: 1; min-width: 100px; background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 8px 12px; text-align: center;">
+							<div class="sync-kpi-card" data-sync-filter="failed" title="${__('Click to show skipped/failed only')}" style="flex: 1; min-width: 100px; background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 8px 12px; text-align: center; cursor: pointer;">
 								<div class="sync-metric-failed" style="font-size: 20px; font-weight: bold; color: #b91c1c;">0</div>
 								<div style="font-size: 11px; color: #dc2626; font-weight: 600;">${__('Skipped / Failed')}</div>
 							</div>
@@ -2096,7 +2113,46 @@ function start_portal_batch_sync_dialog(listview, names) {
 		listview.refresh();
 	});
 
-	let has_rendered_first_row = false;
+	function render_sync_rows() {
+		let $tbody = d.$wrapper.find(".sync-results-body");
+		let filtered = all_sync_rows.filter((item) => {
+			if (active_filter === "success") return item.status === "success";
+			if (active_filter === "failed") return item.status !== "success";
+			return true;
+		});
+		if (!filtered.length) {
+			$tbody.html(`
+				<tr>
+					<td colspan="5" class="text-center text-muted py-3">
+						${all_sync_rows.length ? __('No records match this filter.') : `<i class="fa fa-spinner fa-spin"></i> ${__('Sync starting...')}`}
+					</td>
+				</tr>
+			`);
+			return;
+		}
+		$tbody.html(filtered.map((item, idx) => {
+			let badge_class = item.status === "success" ? "badge-success" : (item.status === "skipped" ? "badge-warning" : "badge-danger");
+			let badge_label = item.status === "success" ? "Synced" : (item.status === "skipped" ? "Skipped" : "Failed");
+			return `
+				<tr>
+					<td style="text-align: center; color: #64748b;">${idx + 1}</td>
+					<td style="font-family: monospace; font-weight: 600;">${frappe.utils.escape_html(item.serial || '-')}</td>
+					<td>${frappe.utils.escape_html(item.company_name || item.name || '-')}</td>
+					<td style="text-align: center;">
+						<span class="badge ${badge_class}" style="font-size: 10px; text-transform: capitalize;">${badge_label}</span>
+					</td>
+					<td style="color: ${item.status === 'success' ? '#065f46' : '#991b1b'};">${frappe.utils.escape_html(item.message || '-')}</td>
+				</tr>
+			`;
+		}).join(""));
+	}
+
+	d.$wrapper.find(".sync-kpi-card").on("click", function () {
+		active_filter = $(this).attr("data-sync-filter") || "all";
+		d.$wrapper.find(".sync-kpi-card").css("box-shadow", "none");
+		$(this).css("box-shadow", "0 0 0 2px #3b82f6");
+		render_sync_rows();
+	});
 
 	function run_batch_step() {
 		if (is_stopped || current_batch_idx >= total_batches) {
@@ -2138,32 +2194,11 @@ function start_portal_batch_sync_dialog(listview, names) {
 					`${total_processed} items processed`
 				);
 
-				let $tbody = d.$wrapper.find(".sync-results-body");
-				if (!has_rendered_first_row) {
-					$tbody.empty();
-					has_rendered_first_row = true;
-				}
-
-				results.forEach((item, idx) => {
-					let row_num = total_processed - batch.length + idx + 1;
-					let badge_class = item.status === "success" ? "badge-success" : (item.status === "skipped" ? "badge-warning" : "badge-danger");
-					let badge_label = item.status === "success" ? "Synced" : (item.status === "skipped" ? "Skipped" : "Failed");
-
-					$tbody.append(`
-						<tr>
-							<td style="text-align: center; color: #64748b;">${row_num}</td>
-							<td style="font-family: monospace; font-weight: 600;">${frappe.utils.escape_html(item.serial || '-')}</td>
-							<td>${frappe.utils.escape_html(item.company_name || item.name || '-')}</td>
-							<td style="text-align: center;">
-								<span class="badge ${badge_class}" style="font-size: 10px; text-transform: capitalize;">${badge_label}</span>
-							</td>
-							<td style="color: ${item.status === 'success' ? '#065f46' : '#991b1b'};">${frappe.utils.escape_html(item.message || '-')}</td>
-						</tr>
-					`);
-				});
+				all_sync_rows.push(...results);
+				render_sync_rows();
 
 				let scroll_container = d.$wrapper.find(".sync-results-scroll")[0];
-				if (scroll_container) {
+				if (scroll_container && active_filter === "all") {
 					scroll_container.scrollTop = scroll_container.scrollHeight;
 				}
 
@@ -2174,6 +2209,8 @@ function start_portal_batch_sync_dialog(listview, names) {
 				total_failed += batch.length;
 				total_processed += batch.length;
 				d.$wrapper.find(".sync-metric-failed").text(total_failed);
+				batch.forEach((n) => all_sync_rows.push({ name: n, serial: "-", company_name: n, status: "failed", message: __("Batch request failed") }));
+				render_sync_rows();
 
 				current_batch_idx++;
 				run_batch_step();
@@ -2211,4 +2248,38 @@ function start_portal_batch_sync_dialog(listview, names) {
 	}
 
 	run_batch_step();
+}
+
+function apply_expiry_row_colors(listview) {
+	if (!listview || !listview.data || !listview.$result) return;
+	const month_start = moment().startOf("month").format("YYYY-MM-DD");
+	const month_end = moment().endOf("month").format("YYYY-MM-DD");
+	const by_name = {};
+	listview.data.forEach((doc) => {
+		if (doc && doc.name) by_name[String(doc.name)] = doc;
+	});
+	listview.$result.find(".list-row-container").each(function () {
+		const $container = $(this);
+		const $listRow = $container.find("> .list-row");
+		$container.removeClass("tss-exp-green tss-exp-blue tss-exp-red");
+		$listRow.css("background-color", "");
+		const doc_name =
+			$container.find(".list-subject a[data-name]").attr("data-name") ||
+			$container.attr("data-name") ||
+			$container.find(".list-row-checkbox").attr("data-name");
+		const doc = doc_name ? by_name[String(doc_name)] : null;
+		const exp = doc && (doc.acc_expiry_date || doc.portal_expiry_date);
+		if (!exp) return;
+		const exp_str = String(exp).slice(0, 10);
+		if (exp_str > month_end) {
+			$container.addClass("tss-exp-green");
+			$listRow.css("background-color", "#d1fae5");
+		} else if (exp_str < month_start) {
+			$container.addClass("tss-exp-red");
+			$listRow.css("background-color", "#fee2e2");
+		} else if (exp_str < month_end) {
+			$container.addClass("tss-exp-blue");
+			$listRow.css("background-color", "#dbeafe");
+		}
+	});
 }

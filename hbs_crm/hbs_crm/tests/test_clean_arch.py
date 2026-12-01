@@ -1,0 +1,185 @@
+"""Pure Python unit tests for domain/cloud_ip and services/portal_sync (no Frappe DB required)."""
+
+import datetime
+import unittest
+
+from hbs_crm.hbs_crm.domain.cloud_ip import (
+	RamSummary,
+	compute_field_diffs,
+	compute_ram_summary,
+	parse_ram_gb,
+)
+from hbs_crm.hbs_crm.doctype.hbs_tally_renewal.rules import (
+	compute_renewal_transition,
+	extract_renewal_pi_and_prefix,
+	format_tally_version,
+	is_genuine_tally_serial,
+)
+from hbs_crm.hbs_crm.services.portal_sync import (
+	build_tally_portal_url,
+	fetch_portal_payload,
+	map_portal_payload_to_fields,
+	safe_parse_portal_date,
+)
+
+
+class _FakeResponse:
+	def __init__(self, status_code: int, payload: dict | None):
+		self.status_code = status_code
+		self._payload = payload
+
+	def json(self):
+		return self._payload
+
+
+class _FakeSession:
+	def __init__(self, responses_by_key: dict[str, _FakeResponse]):
+		self.responses_by_key = responses_by_key
+		self.calls: list[str] = []
+
+	def get(self, url: str, timeout: int = 6):
+		self.calls.append(url)
+		for key, resp in self.responses_by_key.items():
+			if key in url:
+				return resp
+		return _FakeResponse(404, None)
+
+
+class TestCloudIpDomain(unittest.TestCase):
+	def test_parse_ram_gb_handles_units_and_blanks(self):
+		self.assertEqual(parse_ram_gb("16 GB"), 16.0)
+		self.assertEqual(parse_ram_gb("32.5gb"), 32.5)
+		self.assertEqual(parse_ram_gb(64), 64.0)
+		self.assertEqual(parse_ram_gb(""), 0.0)
+		self.assertEqual(parse_ram_gb(None), 0.0)
+		self.assertEqual(parse_ram_gb("invalid"), 0.0)
+
+	def test_compute_ram_summary(self):
+		summary = compute_ram_summary(
+			"128 GB",
+			[{"total_ram": 16, "extra_ram": "4 GB"}, {"total_ram": "32 GB", "extra_ram": None}, {"total_ram": 8.5}],
+		)
+		self.assertEqual(summary, RamSummary(master_total_gb=128.0, used_gb=60.5, pending_gb=67.5))
+
+	def test_compute_field_diffs(self):
+		old = {"ip": "1.1.1.1", "client_ram": "16 GB", "users": 5}
+		new = {"ip": "1.1.1.1", "client_ram": "32 GB", "users": 10}
+		diffs = compute_field_diffs(old, new, [("ip", "IP"), ("client_ram", "Client RAM"), ("users", "Users")])
+		self.assertEqual(diffs, ["Client RAM: 16 GB → 32 GB", "Users: 5 → 10"])
+
+
+class TestPortalSyncPure(unittest.TestCase):
+	def test_build_tally_portal_url_modes(self):
+		self.assertEqual(
+			build_tally_portal_url("https://api.example.com/expiry", "k1", "123456789"),
+			"https://api.example.com/expiry?apikey=k1&slnum=123456789",
+		)
+		self.assertEqual(
+			build_tally_portal_url("https://api.example.com/{apikey}/{serial}", "k2", "999"),
+			"https://api.example.com/k2/999",
+		)
+
+	def test_safe_parse_portal_date(self):
+		self.assertEqual(safe_parse_portal_date("15-08-2026"), datetime.date(2026, 8, 15))
+		self.assertEqual(safe_parse_portal_date("2026-08-15"), datetime.date(2026, 8, 15))
+		self.assertIsNone(safe_parse_portal_date(""))
+
+	def test_map_portal_payload_to_fields_full_and_only_expiry(self):
+		payload = {
+			"expiry_details": {
+				"serial_status": 1,
+				"serial_data": {
+					"flavour": "Gold",
+					"edition": "Multi User",
+					"release": "5.0",
+					"org_name": "Acme Ltd",
+					"mau": 0,
+					"expiry": "31-12-2026",
+				},
+			}
+		}
+		updates, synced, unsynced = map_portal_payload_to_fields(payload, only_expiry=False)
+		self.assertEqual(updates["flavour"], "Tally Prime Gold")
+		self.assertEqual(updates["release"], "5.0")
+		self.assertEqual(updates["product_ver"], "5.0")
+		self.assertEqual(updates["mau"], "0")
+		self.assertEqual(updates["portal_expiry_date"], datetime.date(2026, 12, 31))
+		self.assertEqual(updates["acc_expiry_date"], datetime.date(2026, 12, 31))
+		self.assertIn("Tally Flavour", synced)
+		self.assertIn("Portal Expiry Date", synced)
+		self.assertIn("Portal Email", unsynced)
+
+		exp_updates, exp_synced, _ = map_portal_payload_to_fields(payload, only_expiry=True)
+		self.assertEqual(exp_updates, {"portal_expiry_date": datetime.date(2026, 12, 31)})
+		self.assertEqual(exp_synced, ["Portal Expiry Date"])
+
+	def test_fetch_portal_payload_falls_back_to_secondary_key(self):
+		session = _FakeSession({
+			"primary": _FakeResponse(200, {"expiry_details": {"serial_status": 0, "message": "Invalid key"}}),
+			"secondary": _FakeResponse(200, {"expiry_details": {"serial_status": 1, "serial_data": {"org_name": "Ok"}}}),
+		})
+		res, _, err = fetch_portal_payload(session, "https://x.test/p", ["primary", "secondary"], "777")
+		self.assertIsNotNone(res)
+		self.assertEqual(len(session.calls), 2)
+		self.assertEqual(res["expiry_details"]["serial_data"]["org_name"], "Ok")
+		self.assertEqual(err, "Invalid key")
+
+
+class TestTallyRenewalRules(unittest.TestCase):
+	def test_format_tally_version(self):
+		self.assertEqual(format_tally_version("7.1"), "Tally Prime 7.1")
+		self.assertEqual(format_tally_version("Prime 4.0"), "Tally Prime 4.0")
+		self.assertEqual(format_tally_version("Tally Prime 5.0"), "Tally Prime 5.0")
+		self.assertEqual(format_tally_version(""), "")
+
+	def test_is_genuine_tally_serial(self):
+		self.assertTrue(is_genuine_tally_serial("711000000"))
+		self.assertTrue(is_genuine_tally_serial("711000000.0"))
+		self.assertFalse(is_genuine_tally_serial("811000000"))
+		self.assertFalse(is_genuine_tally_serial("711000001"))
+		self.assertFalse(is_genuine_tally_serial("12345"))
+
+	def test_extract_renewal_pi_and_prefix(self):
+		self.assertEqual(extract_renewal_pi_and_prefix("HBS/PI/91957"), ("HBS/PI", 91957, None))
+		self.assertEqual(extract_renewal_pi_and_prefix("HBS/PI/91957/A"), ("HBS/PI", 91957, "A"))
+		self.assertEqual(extract_renewal_pi_and_prefix("91957"), ("HBS/PI", 91957, None))
+
+	def test_compute_renewal_transition_rules(self):
+		# 1. Typo edit (<= 90 days) must NOT touch previous_tss_expiry_date or crm_status
+		self.assertEqual(
+			compute_renewal_transition("2026-12-01", "2026-12-10", "PENDING", "PENDING", None, "2026-12-01"),
+			{},
+		)
+		# 2. 2nd-year renewal (> 90 days, previous renewal > 30 days ago) MUST overwrite both
+		self.assertEqual(
+			compute_renewal_transition("2026-12-01", "2027-12-01", "SOLD", "SOLD", "2025-12-01", "2026-12-01"),
+			{
+				"previous_tss_expiry_date": "2026-12-01",
+				"crm_status": "SOLD",
+				"last_tss_renewal_date": "2026-12-01",
+			},
+		)
+		# 3. Marked SOLD 3 days ago, then Portal/Excel syncs >90-day expiry: keep recent sale date
+		self.assertEqual(
+			compute_renewal_transition("2026-12-01", "2027-12-01", "SOLD", "SOLD", "2026-11-28", "2026-12-01"),
+			{
+				"previous_tss_expiry_date": "2026-12-01",
+				"crm_status": "SOLD",
+			},
+		)
+		# 4. Manual status change to SOLD stamps today unless user manually edited renewal date
+		self.assertEqual(
+			compute_renewal_transition("2026-12-01", "2026-12-01", "PENDING", "SOLD", "2025-12-01", "2026-12-01"),
+			{"last_tss_renewal_date": "2026-12-01"},
+		)
+		self.assertEqual(
+			compute_renewal_transition(
+				"2026-12-01", "2026-12-01", "PENDING", "SOLD", "2026-11-15", "2026-12-01",
+				last_renewal_manually_changed=True,
+			),
+			{},
+		)
+
+
+if __name__ == "__main__":
+	unittest.main()

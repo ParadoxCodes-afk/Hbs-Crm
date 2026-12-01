@@ -2,24 +2,30 @@
  "actions": [],
  "allow_import": 1,
  "autoname": "autoincrement",
- "creation": "2026-11-25 23:16:00.000000",
+ "creation": "2026-11-25 23:16:00",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
   "server_details_section",
   "ip",
+  "vendor",
   "server_name",
-  "company_name",
-  "no_of_users",
   "column_break_server",
   "total_ram",
   "extra_ram",
   "acronis",
+  "used_ram",
+  "pending_ram",
   "contact_details_section",
+  "company_name",
   "contact_name",
   "number",
   "column_break_contact",
-  "mail_id"
+  "mail_id",
+  "no_of_users",
+  "change_log_section",
+  "change_log_html",
+  "change_logs"
  ],
  "fields": [
   {
@@ -29,12 +35,23 @@
   },
   {
    "fieldname": "ip",
-   "fieldtype": "Data",
+   "fieldtype": "Link",
    "in_global_search": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "IP",
+   "options": "Hbs Cloud IP Master",
    "reqd": 1
+  },
+  {
+   "fetch_from": "ip.vendor",
+   "fieldname": "vendor",
+   "fieldtype": "Data",
+   "in_global_search": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Vendor",
+   "read_only": 1
   },
   {
    "fieldname": "server_name",
@@ -55,7 +72,7 @@
   },
   {
    "fieldname": "no_of_users",
-   "fieldtype": "Int",
+   "fieldtype": "Data",
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "No of Users"
@@ -79,11 +96,35 @@
    "label": "Extra RAM"
   },
   {
+   "fetch_from": "ip.acronis",
    "fieldname": "acronis",
    "fieldtype": "Data",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Acronis"
+   "label": "Acronis",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fetch_from": "ip.used_ram",
+   "fieldname": "used_ram",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "IP Used RAM (GB)",
+   "precision": "2",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fetch_from": "ip.pending_ram",
+   "fieldname": "pending_ram",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "IP Pending RAM (GB)",
+   "precision": "2",
+   "read_only": 1
   },
   {
    "fieldname": "contact_details_section",
@@ -104,7 +145,7 @@
    "in_global_search": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Number"
+   "label": "Phone Number"
   },
   {
    "fieldname": "column_break_contact",
@@ -118,12 +159,30 @@
    "in_standard_filter": 1,
    "label": "Mail ID",
    "options": "Email"
+  },
+  {
+   "fieldname": "change_log_section",
+   "fieldtype": "Section Break",
+   "label": "Change Log"
+  },
+  {
+   "fieldname": "change_log_html",
+   "fieldtype": "HTML",
+   "label": "Change Log Timeline"
+  },
+  {
+   "fieldname": "change_logs",
+   "fieldtype": "Table",
+   "hidden": 1,
+   "label": "Change Logs",
+   "options": "Hbs Cloud IP Change Log",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-25 23:16:00.000000",
+ "modified": "2026-11-27 15:32:44.099740",
  "modified_by": "Administrator",
  "module": "Hbs Crm",
  "name": "Hbs Cloud IP",
@@ -169,7 +228,7 @@
   }
  ],
  "row_format": "Dynamic",
- "search_fields": "ip, server_name, company_name, contact_name, number, mail_id",
+ "search_fields": "ip, vendor, server_name, company_name, contact_name, number, mail_id",
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
