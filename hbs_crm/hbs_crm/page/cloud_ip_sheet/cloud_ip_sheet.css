@@ -117,12 +117,42 @@
 	font-variant-numeric: tabular-nums;
 }
 
-.cis-row-terminated td {
-	background: #fef2f2 !important;
+.cis-grid tr.cis-ip-0 td { background: #e8f1ff; }
+.cis-grid tr.cis-ip-1 td { background: #e4f7ec; }
+.cis-grid tr.cis-ip-2 td { background: #fef3dc; }
+.cis-grid tr.cis-ip-3 td { background: #f0e9ff; }
+.cis-grid tr.cis-ip-4 td { background: #e2f7f5; }
+.cis-grid tr.cis-ip-5 td { background: #eef2f6; }
+
+.cis-grid tr.cis-ip-0 td.cis-cell-ro { background: #dbeafe; }
+.cis-grid tr.cis-ip-1 td.cis-cell-ro { background: #d1fae5; }
+.cis-grid tr.cis-ip-2 td.cis-cell-ro { background: #fde6b8; }
+.cis-grid tr.cis-ip-3 td.cis-cell-ro { background: #e4d8fd; }
+.cis-grid tr.cis-ip-4 td.cis-cell-ro { background: #ccf0ec; }
+.cis-grid tr.cis-ip-5 td.cis-cell-ro { background: #e2e8f0; }
+
+.cis-grid tr.cis-ip-0 td:first-child { border-left: 3px solid #2563eb; }
+.cis-grid tr.cis-ip-1 td:first-child { border-left: 3px solid #059669; }
+.cis-grid tr.cis-ip-2 td:first-child { border-left: 3px solid #d97706; }
+.cis-grid tr.cis-ip-3 td:first-child { border-left: 3px solid #7c3aed; }
+.cis-grid tr.cis-ip-4 td:first-child { border-left: 3px solid #0d9488; }
+.cis-grid tr.cis-ip-5 td:first-child { border-left: 3px solid #475569; }
+
+.cis-grid tr.cis-ip-group-start td {
+	border-top: 1.5px solid #cbd5e1;
+}
+
+.cis-grid td.cis-cell-terminated {
+	background: #fee2e2 !important;
+}
+
+.cis-select-terminated {
+	color: #b91c1c !important;
+	font-weight: 700 !important;
 }
 
 .cis-users-terminated {
-	color: #dc2626 !important;
+	color: #b91c1c !important;
 	font-weight: 700 !important;
 	text-align: center !important;
 }
@@ -132,7 +162,7 @@ input[list="cis-users-options"]::-webkit-calendar-picker-indicator {
 }
 
 .cis-ram-neg {
-	color: #dc2626 !important;
+	color: #b91c1c !important;
 	background: #fef2f2 !important;
 	font-weight: 700 !important;
 }

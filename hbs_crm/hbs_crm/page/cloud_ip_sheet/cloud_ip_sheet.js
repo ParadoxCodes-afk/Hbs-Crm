@@ -12,13 +12,16 @@ frappe.pages["cloud-ip-sheet"].on_page_show = function () {
 	}
 };
 
+const STATUS_OPTIONS = ["", "Dedicated server", "Terminated", "User disable", "Trial", "Invoice Pending"];
+
 const FIELD_LABELS = {
 	ip: "IP",
-	server_name: "Server Name",
-	company_name: "Company Name",
-	no_of_users: "No of Users",
-	total_ram: "Total RAM",
+	port: "Port",
+	company_name: "Party Name",
+	no_of_users: "Users",
 	extra_ram: "Extra RAM",
+	status: "Status",
+	remarks: "Remarks",
 	contact_name: "Name",
 	number: "Number",
 	mail_id: "Mail ID",
@@ -71,14 +74,13 @@ class HbsCloudIPSheet {
 							<tr>
 								<th style="width:52px;text-align:center;" title="${__("Click row number to open Form")}">${__("# / Open")}</th>
 								<th>${__("IP")}</th>
-								<th style="text-align:center;">${__("Vendor")}</th>
-								<th>${__("Server Name")}</th>
-								<th>${__("Company Name")}</th>
-								<th style="width:105px;text-align:center;">${__("Users")}</th>
-								<th style="text-align:right;">${__("Client RAM")}</th>
+								<th style="text-align:right;">${__("RAM")}</th>
+								<th>${__("Party Name")}</th>
+								<th style="width:95px;text-align:center;">${__("Users")}</th>
 								<th style="text-align:right;">${__("Extra RAM")}</th>
-								<th style="text-align:right;">${__("IP Used RAM")}</th>
-								<th style="text-align:right;">${__("IP Pending RAM")}</th>
+								<th style="min-width:140px;">${__("Status")}</th>
+								<th style="min-width:150px;">${__("Remarks")}</th>
+								<th style="text-align:right;">${__("Pending RAM")}</th>
 								<th style="text-align:center;">${__("Acronis")}</th>
 								<th>${__("Name")}</th>
 								<th>${__("Number")}</th>
@@ -87,7 +89,7 @@ class HbsCloudIPSheet {
 							</tr>
 						</thead>
 						<tbody id="cis-tbody">
-							<tr><td colspan="15" class="text-center text-muted py-4">${__("Loading...")}</td></tr>
+							<tr><td colspan="14" class="text-center text-muted py-4">${__("Loading...")}</td></tr>
 						</tbody>
 					</table>
 				</div>
@@ -167,7 +169,7 @@ class HbsCloudIPSheet {
 	renderGrid() {
 		const $tbody = this.$wrap.find("#cis-tbody");
 		if (!this.state.rows.length) {
-			$tbody.html(`<tr><td colspan="15" class="text-center text-muted py-5">${__("No Cloud IP records found. Click '+ Add Client Row' or 'Import Client Excel' to start.")}</td></tr>`);
+			$tbody.html(`<tr><td colspan="14" class="text-center text-muted py-5">${__("No Cloud IP records found. Click '+ Add Client Row' or 'Import Client Excel' to start.")}</td></tr>`);
 			return;
 		}
 
@@ -181,14 +183,29 @@ class HbsCloudIPSheet {
 			return `<td><input type="${type}" class="cis-cell-input ${extraCls}" style="min-width:${minW};" data-name="${frappe.utils.escape_html(row.name)}" data-field="${field}" data-prev="${val}" value="${val}" /></td>`;
 		};
 
+		const statusOptionsHtml = (selectedStatus) =>
+			STATUS_OPTIONS.map((st) => `<option value="${frappe.utils.escape_html(st)}" ${st === (selectedStatus || "") ? "selected" : ""}>${frappe.utils.escape_html(st || "—")}</option>`).join("");
+
+		let prevIp = null;
+		let ipGroupIdx = -1;
+
 		const html = this.state.rows
 			.map((r, idx) => {
-				const negCls = parseFloat(r.pending_ram) < 0 ? "cis-ram-neg" : "";
-				const isTerminated = String(r.no_of_users ?? "").trim().toLowerCase() === "terminated";
-				const rowCls = isTerminated ? "cis-row-terminated" : "";
-				const usersCls = isTerminated ? "cis-users-terminated" : "cis-cell-num";
+				const isFirstInIp = r.ip !== prevIp;
+				if (isFirstInIp) {
+					ipGroupIdx++;
+					prevIp = r.ip;
+				}
+				const negCls = isFirstInIp && parseFloat(r.pending_ram) < 0 ? "cis-ram-neg" : "";
+				const isStatusTerminated = String(r.status ?? "").trim().toLowerCase() === "terminated";
+				const isUsersTerminated = String(r.no_of_users ?? "").trim().toLowerCase() === "terminated";
+				const groupCls = `cis-ip-${ipGroupIdx % 6}`;
+				const rowCls = `${groupCls}${isFirstInIp && idx > 0 ? " cis-ip-group-start" : ""}`;
+				const usersCls = isUsersTerminated ? "cis-users-terminated" : "cis-cell-num";
 				const usersVal = frappe.utils.escape_html(r.no_of_users ?? "");
 				const formUrl = `/app/hbs-cloud-ip/${encodeURIComponent(r.name)}`;
+				const serverRamText = isFirstInIp ? this.formatNum(r.server_ram) : "";
+				const pendingRamText = isFirstInIp ? this.formatNum(r.pending_ram) : "";
 				return `
 					<tr class="${rowCls}" data-name="${frappe.utils.escape_html(r.name)}">
 						<td style="text-align:center;">
@@ -201,14 +218,17 @@ class HbsCloudIPSheet {
 								${ipOptionsHtml(r.ip)}
 							</select>
 						</td>
-						<td class="cis-cell-ro cis-cell-center" data-ro="vendor">${frappe.utils.escape_html(r.vendor || "—")}</td>
-						${cellInput(r, "server_name", "text", "120px")}
+						<td class="cis-cell-ro cis-cell-num" data-ro="server_ram">${serverRamText}</td>
 						${cellInput(r, "company_name", "text", "170px")}
-						<td><input type="text" list="cis-users-options" class="cis-cell-input ${usersCls}" style="min-width:95px;" data-name="${frappe.utils.escape_html(r.name)}" data-field="no_of_users" data-prev="${usersVal}" value="${usersVal}" /></td>
-						${cellInput(r, "total_ram", "text", "85px", "cis-cell-num")}
+						<td class="${isUsersTerminated ? "cis-cell-terminated" : ""}"><input type="text" list="cis-users-options" class="cis-cell-input ${usersCls}" style="min-width:85px;" data-name="${frappe.utils.escape_html(r.name)}" data-field="no_of_users" data-prev="${usersVal}" value="${usersVal}" /></td>
 						${cellInput(r, "extra_ram", "text", "85px", "cis-cell-num")}
-						<td class="cis-cell-ro cis-cell-num" data-ro="used_ram">${this.formatNum(r.used_ram)}</td>
-						<td class="cis-cell-ro cis-cell-num ${negCls}" data-ro="pending_ram">${this.formatNum(r.pending_ram)}</td>
+						<td class="${isStatusTerminated ? "cis-cell-terminated" : ""}">
+							<select class="cis-cell-select ${isStatusTerminated ? "cis-select-terminated" : ""}" style="min-width:135px;" data-name="${frappe.utils.escape_html(r.name)}" data-field="status" data-prev="${frappe.utils.escape_html(r.status || "")}">
+								${statusOptionsHtml(r.status)}
+							</select>
+						</td>
+						${cellInput(r, "remarks", "text", "150px")}
+						<td class="cis-cell-ro cis-cell-num ${negCls}" data-ro="pending_ram">${pendingRamText}</td>
 						<td class="cis-cell-ro cis-cell-center" data-ro="acronis">${frappe.utils.escape_html(r.acronis || "—")}</td>
 						${cellInput(r, "contact_name", "text", "120px")}
 						${cellInput(r, "number", "text", "110px")}
@@ -309,7 +329,10 @@ class HbsCloudIPSheet {
 			const total = parseRam(selectedMaster.total_ram);
 			const used = parseRam(selectedMaster.used_ram);
 			const remaining = parseRam(selectedMaster.pending_ram);
-			const rowRam = parseRam(d.get_value("total_ram")) + parseRam(d.get_value("extra_ram"));
+			const isTerminated = String(d.get_value("status") || "").trim().toLowerCase() === "terminated";
+			const rawUsers = String(d.get_value("no_of_users") ?? "").trim();
+			const usersNum = /^-?\d+(\.\d+)?$/.test(rawUsers) ? parseFloat(rawUsers) : 0;
+			const rowRam = isTerminated ? 0 : (usersNum + parseRam(d.get_value("extra_ram")));
 			const afterRemaining = Math.round((remaining - rowRam) * 100) / 100;
 			const clientCount = (this.state.rows || []).filter((r) => r.ip === ip).length;
 			const remColor = (rowRam > 0 ? afterRemaining : remaining) >= 0 ? "#15803d" : "#dc2626";
@@ -373,12 +396,13 @@ class HbsCloudIPSheet {
 				{ fieldname: "ip_details_html", fieldtype: "HTML" },
 				{ label: __("Vendor"), fieldname: "vendor", fieldtype: "Data", read_only: 1 },
 				{ label: __("Acronis"), fieldname: "acronis", fieldtype: "Data", read_only: 1 },
-				{ label: __("Company Name"), fieldname: "company_name", fieldtype: "Data", reqd: 1 },
-				{ label: __("Server Name"), fieldname: "server_name", fieldtype: "Data" },
-				{ label: __("No of Users"), fieldname: "no_of_users", fieldtype: "Data", description: __("Enter user count or 'Terminated'") },
+				{ label: __("Party Name"), fieldname: "company_name", fieldtype: "Data", reqd: 1 },
+				{ label: __("Port"), fieldname: "port", fieldtype: "Data" },
+				{ label: __("Users"), fieldname: "no_of_users", fieldtype: "Data", description: __("1 user = 1 GB RAM"), onchange: () => renderIpDetails(d) },
 				{ fieldtype: "Column Break" },
-				{ label: __("Client RAM (GB)"), fieldname: "total_ram", fieldtype: "Data", onchange: () => renderIpDetails(d) },
 				{ label: __("Extra RAM"), fieldname: "extra_ram", fieldtype: "Data", onchange: () => renderIpDetails(d) },
+				{ label: __("Status"), fieldname: "status", fieldtype: "Select", options: STATUS_OPTIONS.join("\n"), onchange: () => renderIpDetails(d) },
+				{ label: __("Remarks"), fieldname: "remarks", fieldtype: "Data" },
 				{ label: __("Name"), fieldname: "contact_name", fieldtype: "Data" },
 				{ label: __("Number"), fieldname: "number", fieldtype: "Data" },
 				{ label: __("Mail ID"), fieldname: "mail_id", fieldtype: "Data" },
@@ -416,7 +440,7 @@ class HbsCloudIPSheet {
 					reqd: 1,
 					description: isMaster
 						? __("Columns: IP, VENDOR, ACRONIS, TOTAL RAM")
-						: __("Columns: IP, VENDOR, SERVER NAME, COMPANY NAME, NO OF USERS, TOTAL RAM, EXTRA RAM, ACRONIS, NAME, NUMBER, MAIL ID"),
+						: __("Columns: IP, PORT, COMPANY NAME, NO OF USERS, EXTRA RAM, STATUS, REMARKS, ACRONIS, NAME, NUMBER, MAIL ID"),
 				},
 			],
 			primary_action_label: __("Import"),

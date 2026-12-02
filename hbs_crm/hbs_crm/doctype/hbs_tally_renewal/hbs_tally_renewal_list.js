@@ -115,7 +115,6 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 		]) || frappe.session.user === "Administrator" || !!(window._hbs_user_hierarchy_info && window._hbs_user_hierarchy_info.is_manager);
 		let default_followup_date = frappe.datetime.get_today();
 		let default_cutoff_date = moment().endOf("month").format("YYYY-MM-DD");
-		let default_expiry_start = moment().startOf("month").format("YYYY-MM-DD");
 		let default_expiry_end = moment().add(1, "month").date(10).format("YYYY-MM-DD");
 
 		// Render custom Date input + Calling filter in toolbar
@@ -446,7 +445,7 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 					let default_renewal_filters = [
 						["Hbs Tally Renewal", "crm_status", "=", "PENDING"],
 						["Hbs Tally Renewal", "follow_up_date", "<=", current_date],
-						["Hbs Tally Renewal", "acc_expiry_date", "Between", [default_expiry_start, default_expiry_end]]
+						["Hbs Tally Renewal", "acc_expiry_date", "<=", default_expiry_end]
 					];
 
 					listview.filter_area.clear(false, false).then(() => {
@@ -475,7 +474,7 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 				to_add.push(["Hbs Tally Renewal", "follow_up_date", "<=", current_date]);
 			}
 			if (!has_expiry) {
-				to_add.push(["Hbs Tally Renewal", "acc_expiry_date", "Between", [default_expiry_start, default_expiry_end]]);
+				to_add.push(["Hbs Tally Renewal", "acc_expiry_date", "<=", default_expiry_end]);
 			}
 
 			if (to_add.length) {

@@ -28,11 +28,12 @@
   },
   {
    "fieldname": "vendor",
-   "fieldtype": "Data",
+   "fieldtype": "Link",
    "in_global_search": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Vendor"
+   "label": "Vendor",
+   "options": "Hbs Cloud IP Vendor"
   },
   {
    "fieldname": "acronis",
@@ -78,7 +79,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-27 15:45:00.000000",
+ "modified": "2026-12-03 00:25:00.000000",
  "modified_by": "Administrator",
  "module": "Hbs Crm",
  "name": "Hbs Cloud IP Master",

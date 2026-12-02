@@ -31,6 +31,15 @@ def has_permission(doc, ptype="read", user=None):
 
 
 class HbsCloudIPMaster(Document):
+	def before_validate(self):
+		if self.vendor:
+			self.vendor = cstr(self.vendor).strip()
+			if self.vendor and not frappe.db.exists("Hbs Cloud IP Vendor", self.vendor):
+				frappe.get_doc({
+					"doctype": "Hbs Cloud IP Vendor",
+					"vendor_name": self.vendor,
+				}).insert(ignore_permissions=True)
+
 	def validate(self):
 		self.pending_ram = round(flt(self.total_ram) - flt(self.used_ram), 2)
 

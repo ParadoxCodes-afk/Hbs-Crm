@@ -1,12 +1,13 @@
 import frappe
 from frappe import _
 from frappe.utils import cint, cstr
+from hbs_crm.hbs_crm.domain.cloud_ip import parse_numeric_users
 from hbs_crm.hbs_crm.doctype.hbs_cloud_ip.hbs_cloud_ip import has_cloud_ip_access, parse_ram_gb
 
 
 EDITABLE_FIELDS = {
-	"ip", "server_name", "company_name", "no_of_users",
-	"total_ram", "extra_ram", "contact_name", "number", "mail_id",
+	"ip", "server_name", "port", "company_name", "no_of_users",
+	"extra_ram", "status", "remarks", "contact_name", "number", "mail_id",
 }
 
 
@@ -45,12 +46,14 @@ def get_cloud_ip_sheet_data(search=None, ip_filter=None, vendor_filter=None):
 	rows = frappe.db.sql(
 		f"""
 		SELECT
-			c.name, c.ip, c.vendor, c.server_name, c.company_name,
-			c.no_of_users, c.total_ram, c.extra_ram, c.acronis,
+			c.name, c.ip, c.vendor, c.server_name, c.port, c.company_name,
+			c.no_of_users, c.extra_ram, c.status, c.remarks, c.acronis,
+			COALESCE(m.total_ram, 0) AS server_ram,
 			COALESCE(c.used_ram, 0) AS used_ram,
 			COALESCE(c.pending_ram, 0) AS pending_ram,
 			c.contact_name, c.number, c.mail_id, c.modified
 		FROM `tabHbs Cloud IP` c
+		LEFT JOIN `tabHbs Cloud IP Master` m ON m.name = c.ip
 		WHERE {where_sql}
 		ORDER BY c.ip ASC, c.company_name ASC
 		""",
@@ -59,17 +62,20 @@ def get_cloud_ip_sheet_data(search=None, ip_filter=None, vendor_filter=None):
 	)
 
 	masters = frappe.db.sql(
-		"SELECT name, ip, vendor, acronis FROM `tabHbs Cloud IP Master` ORDER BY ip ASC",
+		"SELECT name, ip, vendor, acronis, COALESCE(total_ram, 0) AS total_ram FROM `tabHbs Cloud IP Master` ORDER BY ip ASC",
 		as_dict=True,
 	)
 	vendors = sorted({m.vendor for m in masters if m.vendor})
 	unique_ips = len({r.ip for r in rows if r.ip})
-	total_users = sum(
-		cint(r.no_of_users)
-		for r in rows
-		if cstr(r.no_of_users or "").strip().lower() != "terminated"
+	active_rows = [
+		r for r in rows
+		if cstr(r.status or "").strip().lower() != "terminated"
+	]
+	total_users = int(sum(parse_numeric_users(r.no_of_users) for r in active_rows))
+	total_ram_allocated = round(
+		sum(parse_numeric_users(r.no_of_users) + parse_ram_gb(r.extra_ram) for r in active_rows),
+		2,
 	)
-	total_ram_allocated = round(sum(parse_ram_gb(r.total_ram) + parse_ram_gb(r.extra_ram) for r in rows), 2)
 
 	return {
 		"rows": rows,
@@ -144,10 +150,12 @@ def create_cloud_ip_row(data):
 		"doctype": "Hbs Cloud IP",
 		"ip": ip_val,
 		"server_name": cstr(payload.get("server_name") or "").strip(),
+		"port": cstr(payload.get("port") or "").strip(),
 		"company_name": company_val,
 		"no_of_users": no_of_users_val,
-		"total_ram": cstr(payload.get("total_ram") or "").strip(),
 		"extra_ram": cstr(payload.get("extra_ram") or "").strip(),
+		"status": cstr(payload.get("status") or "").strip(),
+		"remarks": cstr(payload.get("remarks") or "").strip(),
 		"contact_name": cstr(payload.get("contact_name") or "").strip(),
 		"number": cstr(payload.get("number") or "").strip(),
 		"mail_id": cstr(payload.get("mail_id") or "").strip(),

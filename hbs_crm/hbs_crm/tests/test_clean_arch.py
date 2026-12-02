@@ -56,10 +56,17 @@ class TestCloudIpDomain(unittest.TestCase):
 
 	def test_compute_ram_summary(self):
 		summary = compute_ram_summary(
-			"128 GB",
-			[{"total_ram": 16, "extra_ram": "4 GB"}, {"total_ram": "32 GB", "extra_ram": None}, {"total_ram": 8.5}],
+			"20 GB",
+			[
+				{"no_of_users": 3, "extra_ram": 0, "status": ""},
+				{"no_of_users": 3, "extra_ram": "0", "status": "Trial"},
+				{"no_of_users": 3, "extra_ram": None, "status": "Dedicated server"},
+				{"no_of_users": "Terminated", "extra_ram": 0, "status": ""},
+				{"no_of_users": "User 2", "extra_ram": 0, "status": ""},
+				{"no_of_users": 5, "extra_ram": 2, "status": "Terminated"},
+			],
 		)
-		self.assertEqual(summary, RamSummary(master_total_gb=128.0, used_gb=60.5, pending_gb=67.5))
+		self.assertEqual(summary, RamSummary(master_total_gb=20.0, used_gb=9.0, pending_gb=11.0))
 
 	def test_compute_field_diffs(self):
 		old = {"ip": "1.1.1.1", "client_ram": "16 GB", "users": 5}

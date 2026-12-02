@@ -15,7 +15,7 @@ def recalculate_ip_master_ram(ip_name):
 	if not ip_name or not frappe.db.exists("Hbs Cloud IP Master", ip_name):
 		return 0.0, 0.0
 	master_total = flt(frappe.db.get_value("Hbs Cloud IP Master", ip_name, "total_ram") or 0)
-	clients = frappe.db.get_all("Hbs Cloud IP", filters={"ip": ip_name}, fields=["name", "total_ram", "extra_ram"])
+	clients = frappe.db.get_all("Hbs Cloud IP", filters={"ip": ip_name}, fields=["name", "no_of_users", "extra_ram", "status"])
 	summary = compute_ram_summary(master_total, clients)
 
 	frappe.db.set_value(
@@ -36,10 +36,12 @@ TRACKED_FIELDS = [
 	("ip", "IP"),
 	("vendor", "Vendor"),
 	("server_name", "Server Name"),
-	("company_name", "Company Name"),
-	("no_of_users", "No of Users"),
-	("total_ram", "Total RAM"),
+	("port", "Port"),
+	("company_name", "Party Name"),
+	("no_of_users", "Users"),
 	("extra_ram", "Extra RAM"),
+	("status", "Status"),
+	("remarks", "Remarks"),
 	("acronis", "Acronis"),
 	("contact_name", "Name"),
 	("number", "Number"),
@@ -199,10 +201,12 @@ def import_cloud_ip_excel(file_url):
 		payload = {
 			"ip": ip_val,
 			"server_name": get_val(row, "SERVER NAME", "SERVER"),
+			"port": get_val(row, "PORT"),
 			"company_name": company_val,
 			"no_of_users": no_of_users_val,
-			"total_ram": get_val(row, "TOTAL RAM"),
 			"extra_ram": get_val(row, "EXTRA RAM"),
+			"status": get_val(row, "STATUS"),
+			"remarks": get_val(row, "REMARKS", "REMARK"),
 			"contact_name": get_val(row, "NAME", "CONTACT NAME"),
 			"number": get_val(row, "NUMBER", "MOBILE", "PHONE"),
 			"mail_id": get_val(row, "MAIL ID", "EMAIL", "EMAIL ID"),

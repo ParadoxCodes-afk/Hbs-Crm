@@ -22,13 +22,28 @@ def parse_ram_gb(val: Any) -> float:
 	return float(match.group(0)) if match else 0.0
 
 
+def parse_numeric_users(val: Any) -> float:
+	"""Return numeric user count if val is a pure number, else 0.0 (e.g. 'Terminated' -> 0.0)."""
+	if val is None or val == "":
+		return 0.0
+	if isinstance(val, (int, float)):
+		return float(val)
+	try:
+		return float(str(val).strip())
+	except ValueError:
+		return 0.0
+
+
 def compute_ram_summary(master_total: Any, client_rows: Sequence[Mapping[str, Any]]) -> RamSummary:
-	"""Compute Used RAM and Pending RAM for an IP Master across its linked client rows."""
+	"""Compute Used RAM (Users + Extra RAM) and Pending RAM for an IP Master across active client rows."""
 	total_gb = round(parse_ram_gb(master_total), 2)
-	used_gb = round(
-		sum(parse_ram_gb(r.get("total_ram")) + parse_ram_gb(r.get("extra_ram")) for r in client_rows),
-		2,
-	)
+	used_gb = 0.0
+	for r in client_rows:
+		status = str(r.get("status") or "").strip().lower()
+		if status == "terminated":
+			continue
+		used_gb += parse_numeric_users(r.get("no_of_users")) + parse_ram_gb(r.get("extra_ram"))
+	used_gb = round(used_gb, 2)
 	pending_gb = round(total_gb - used_gb, 2)
 	return RamSummary(master_total_gb=total_gb, used_gb=used_gb, pending_gb=pending_gb)
 
