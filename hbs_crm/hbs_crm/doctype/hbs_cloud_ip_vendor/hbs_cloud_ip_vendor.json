@@ -24,7 +24,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-03 00:25:00.000000",
+ "modified": "2026-12-04 11:45:00.000000",
  "modified_by": "Administrator",
  "module": "Hbs Crm",
  "name": "Hbs Cloud IP Vendor",
@@ -61,10 +61,11 @@
    "create": 1,
    "email": 1,
    "export": 1,
+   "import": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Sales User",
+   "role": "Cloud IP User",
    "share": 1,
    "write": 1
   }

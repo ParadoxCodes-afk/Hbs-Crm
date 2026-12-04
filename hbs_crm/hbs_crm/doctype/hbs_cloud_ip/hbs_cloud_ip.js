@@ -14,5 +14,31 @@ frappe.ui.form.on("Hbs Cloud IP", {
 				}
 			});
 		}
+
+		const isTerminated =
+			String(frm.doc.status || "").trim().toLowerCase() === "terminated" ||
+			String(frm.doc.no_of_users || "").trim().toLowerCase() === "terminated";
+
+		if (!frm.is_new() && !isTerminated) {
+			frm.add_custom_button(__("Connect (RDP)"), () => {
+				frappe.call({
+					method: "hbs_crm.hbs_crm.cloud_ip_sheet_api.get_rdp_url",
+					type: "GET",
+					args: { name: frm.doc.name },
+					callback(r) {
+						if (r && r.message) {
+							window.location.href = r.message;
+						}
+					}
+				});
+			}, __("Actions"));
+
+			frm.add_custom_button(__("Download .rdp file"), () => {
+				window.open(
+					`/api/method/hbs_crm.hbs_crm.cloud_ip_sheet_api.download_rdp_file?name=${encodeURIComponent(frm.doc.name)}`,
+					"_blank"
+				);
+			}, __("Actions"));
+		}
 	}
 });

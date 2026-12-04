@@ -5,7 +5,7 @@
  "doctype": "Page",
  "icon": "fa fa-server",
  "idx": 0,
- "modified": "2026-11-26 22:26:00.000000",
+ "modified": "2026-12-04 11:45:00.000000",
  "modified_by": "Administrator",
  "module": "Hbs Crm",
  "name": "cloud-ip-sheet",
@@ -19,7 +19,7 @@
    "role": "Sales Manager"
   },
   {
-   "role": "Sales User"
+   "role": "Cloud IP User"
   }
  ],
  "script": null,

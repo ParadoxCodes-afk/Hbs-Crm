@@ -5,9 +5,14 @@ import unittest
 
 from hbs_crm.hbs_crm.domain.cloud_ip import (
 	RamSummary,
+	build_rdp_file_content,
+	build_rdp_url,
 	compute_field_diffs,
 	compute_ram_summary,
 	parse_ram_gb,
+	parse_rdp_url,
+	validate_rdp_host,
+	validate_rdp_port,
 )
 from hbs_crm.hbs_crm.doctype.hbs_tally_renewal.rules import (
 	compute_renewal_transition,
@@ -186,6 +191,44 @@ class TestTallyRenewalRules(unittest.TestCase):
 			),
 			{},
 		)
+
+
+class TestCloudIpRdp(unittest.TestCase):
+	def test_validate_rdp_host_valid_and_invalid(self):
+		self.assertEqual(validate_rdp_host("103.59.181.46"), "103.59.181.46")
+		self.assertEqual(validate_rdp_host(" Cloud33.Example.COM "), "cloud33.example.com")
+		for bad in ("", "999.1.1.1", "a b", "evil.com/../x", "-bad.com", "host;calc"):
+			with self.subTest(bad=bad):
+				with self.assertRaises(ValueError):
+					validate_rdp_host(bad)
+
+	def test_validate_rdp_port_and_builders(self):
+		self.assertEqual(validate_rdp_port(""), 3389)
+		self.assertEqual(validate_rdp_port(None), 3389)
+		self.assertEqual(validate_rdp_port("4489"), 4489)
+		for bad in (0, 65536, -1, "abc", True):
+			with self.subTest(bad=bad):
+				with self.assertRaises(ValueError):
+					validate_rdp_port(bad)
+
+		self.assertEqual(build_rdp_url("103.59.181.46", ""), "myrdp://103.59.181.46:3389")
+		self.assertEqual(build_rdp_url("cloud33.example.com", "4489"), "myrdp://cloud33.example.com:4489")
+		rdp_text = build_rdp_file_content("103.59.181.46", 4489)
+		self.assertIn("full address:s:103.59.181.46:4489", rdp_text)
+		self.assertIn("prompt for credentials:i:1", rdp_text)
+
+	def test_parse_rdp_url(self):
+		self.assertEqual(parse_rdp_url("myrdp://103.59.181.46:4489"), ("103.59.181.46", 4489))
+		self.assertEqual(parse_rdp_url("myrdp://cloud33.example.com"), ("cloud33.example.com", 3389))
+		for bad in (
+			"http://103.59.181.46:3389",
+			"myrdp://user@103.59.181.46:3389",
+			"myrdp://103.59.181.46:3389/evil",
+			"myrdp://host;calc:3389",
+		):
+			with self.subTest(bad=bad):
+				with self.assertRaises(ValueError):
+					parse_rdp_url(bad)
 
 
 if __name__ == "__main__":

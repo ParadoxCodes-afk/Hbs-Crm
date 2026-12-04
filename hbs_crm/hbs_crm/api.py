@@ -503,11 +503,11 @@ def sync_incentives(data=None, **kwargs):
 			user_map[u.full_name.strip().lower()] = u.name
 
 	SPLIT_EXECUTIVES = {
-		"js": [
+		"js"or "JS": [
 			{"email": "jyoti@hbsmail.in", "name": "Jyoti"},
 			{"email": "saniya@hbsmail.in", "name": "Saniya"},
 		],
-		"aa": [
+		"aa" or "AA": [
 			{"email": "amrit@hbsmail.in", "name": "Amrit"},
 			{"email": "aarti@hbsmail.in", "name": "Aarti"},
 		],
@@ -720,19 +720,12 @@ def sync_incentives(data=None, **kwargs):
 	# Determine active period start date (DataF date)
 	period_from = top_from_date or (min(incoming_from_dates) if incoming_from_dates else None)
 
-	# Execute atomic snapshot sync (single transaction: DELETE matching master_ids + INSERT new records)
+	# Execute atomic full-snapshot sync (single transaction: DELETE all existing rows + INSERT new records)
 	BATCH_SIZE = 100
 	inserted_count = 0
 
 	try:
-		if incoming_master_ids:
-			master_id_list = list(incoming_master_ids)
-			for i in range(0, len(master_id_list), 500):
-				chunk = master_id_list[i:i + 500]
-				frappe.db.sql(
-					"DELETE FROM `tabHbs Incentive Sheet` WHERE `master_id` IN %s",
-					[tuple(chunk)]
-				)
+		frappe.db.sql("DELETE FROM `tabHbs Incentive Sheet`")
 
 		for i in range(0, len(parsed_rows), BATCH_SIZE):
 			batch = parsed_rows[i:i + BATCH_SIZE]

@@ -125,7 +125,7 @@
    "fieldtype": "Float",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "IP Used RAM (GB)",
+   "label": "IP Allocated RAM (GB)",
    "precision": "2",
    "read_only": 1
   },
@@ -136,7 +136,7 @@
    "fieldtype": "Float",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "IP Pending RAM (GB)",
+   "label": "IP Available RAM (GB)",
    "precision": "2",
    "read_only": 1
   },
@@ -196,7 +196,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-02 23:35:00.000000",
+ "modified": "2026-12-04 15:40:00.000000",
  "modified_by": "Administrator",
  "module": "Hbs Crm",
  "name": "Hbs Cloud IP",
@@ -233,10 +233,11 @@
    "create": 1,
    "email": 1,
    "export": 1,
+   "import": 1,
    "print": 1,
    "read": 1,
    "report": 1,
-   "role": "Sales User",
+   "role": "Cloud IP User",
    "share": 1,
    "write": 1
   }

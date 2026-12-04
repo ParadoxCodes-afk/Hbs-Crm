@@ -269,6 +269,7 @@ permission_query_conditions = {
 	"Hbs Incentive Sheet": "hbs_crm.hbs_crm.doctype.hbs_incentive_sheet.hbs_incentive_sheet.get_permission_query_conditions",
 	"Hbs Cloud IP": "hbs_crm.hbs_crm.doctype.hbs_cloud_ip.hbs_cloud_ip.get_permission_query_conditions",
 	"Hbs Cloud IP Master": "hbs_crm.hbs_crm.doctype.hbs_cloud_ip_master.hbs_cloud_ip_master.get_permission_query_conditions",
+	"Hbs Cloud IP Vendor": "hbs_crm.hbs_crm.doctype.hbs_cloud_ip_vendor.hbs_cloud_ip_vendor.get_permission_query_conditions",
 }
 
 has_permission = {
@@ -280,6 +281,7 @@ has_permission = {
 	"Hbs Incentive Sheet": "hbs_crm.hbs_crm.doctype.hbs_incentive_sheet.hbs_incentive_sheet.has_permission",
 	"Hbs Cloud IP": "hbs_crm.hbs_crm.doctype.hbs_cloud_ip.hbs_cloud_ip.has_permission",
 	"Hbs Cloud IP Master": "hbs_crm.hbs_crm.doctype.hbs_cloud_ip_master.hbs_cloud_ip_master.has_permission",
+	"Hbs Cloud IP Vendor": "hbs_crm.hbs_crm.doctype.hbs_cloud_ip_vendor.hbs_cloud_ip_vendor.has_permission",
 	"Data Import": "hbs_crm.hbs_crm.doctype.hbs_tally_renewal.hbs_tally_renewal.has_data_import_permission",
 }
 

@@ -42,11 +42,27 @@ class HbsCloudIPSheet {
 			rows: [],
 			masters: [],
 			vendors: [],
+			pendingEdits: new Map(),
+			collapsedIps: new Set(),
 		};
-		this.page.set_primary_action(__("+ Add Client Row"), () => this.openAddDialog(), "add");
+		this.page.set_primary_action(__("Add Client Row"), () => this.openAddDialog(), "add");
 		this.page.add_inner_button(__("📥 Import Client Excel"), () => this.openImportDialog(false));
 		this.page.add_inner_button(__("📥 Import IP Master Excel"), () => this.openImportDialog(true));
 		this.page.add_inner_button(__("IP Master List"), () => frappe.set_route("List", "Hbs Cloud IP Master"));
+		this.page.add_inner_button(__("Setup RDP"), () => {
+			window.open("/api/method/hbs_crm.hbs_crm.cloud_ip_sheet_api.download_rdp_setup", "_blank");
+		});
+		const exportSheet = (fmt) => {
+			const params = new URLSearchParams({
+				file_format: fmt,
+				search: this.state.search || "",
+				ip_filter: this.state.ip_filter || "",
+				vendor_filter: this.state.vendor_filter || "",
+			});
+			window.open(`/api/method/hbs_crm.hbs_crm.cloud_ip_sheet_api.export_cloud_ip_sheet?${params.toString()}`, "_blank");
+		};
+		this.page.add_inner_button(__("Excel (.xlsx)"), () => exportSheet("excel"), __("Export"));
+		this.page.add_inner_button(__("CSV (.csv)"), () => exportSheet("csv"), __("Export"));
 
 		this.renderShell();
 		this.fetchData();
@@ -66,32 +82,12 @@ class HbsCloudIPSheet {
 					<input type="text" id="cis-search" class="form-control" style="flex:1;min-width:220px;" placeholder="${__("Search IP, Vendor, Server, Company, Name, Number, Mail ID...")}" />
 					<select id="cis-ip-filter" class="form-control" style="width:180px;"><option value="">All IPs</option></select>
 					<select id="cis-vendor-filter" class="form-control" style="width:170px;"><option value="">All Vendors</option></select>
+					<button class="btn btn-xs btn-primary" id="cis-save-batch" style="display:none;"></button>
+					<button class="btn btn-xs btn-default" id="cis-discard-batch" style="display:none;">${__("Discard")}</button>
 					<button class="btn btn-xs btn-default" id="cis-refresh">${__("Refresh")}</button>
 				</div>
-				<div class="cis-grid-wrap">
-					<table class="cis-grid">
-						<thead>
-							<tr>
-								<th style="width:52px;text-align:center;" title="${__("Click row number to open Form")}">${__("# / Open")}</th>
-								<th>${__("IP")}</th>
-								<th style="text-align:right;">${__("RAM")}</th>
-								<th>${__("Party Name")}</th>
-								<th style="width:95px;text-align:center;">${__("Users")}</th>
-								<th style="text-align:right;">${__("Extra RAM")}</th>
-								<th style="min-width:140px;">${__("Status")}</th>
-								<th style="min-width:150px;">${__("Remarks")}</th>
-								<th style="text-align:right;">${__("Pending RAM")}</th>
-								<th style="text-align:center;">${__("Acronis")}</th>
-								<th>${__("Name")}</th>
-								<th>${__("Number")}</th>
-								<th>${__("Mail ID")}</th>
-								<th style="width:62px;text-align:center;">${__("Log")}</th>
-							</tr>
-						</thead>
-						<tbody id="cis-tbody">
-							<tr><td colspan="14" class="text-center text-muted py-4">${__("Loading...")}</td></tr>
-						</tbody>
-					</table>
+				<div id="cis-groups" class="cis-groups">
+					<div class="text-center text-muted py-4">${__("Loading...")}</div>
 				</div>
 				<datalist id="cis-users-options"><option value="Terminated"></datalist>
 			</div>
@@ -114,6 +110,59 @@ class HbsCloudIPSheet {
 			this.fetchData();
 		});
 		this.$wrap.find("#cis-refresh").on("click", () => this.fetchData());
+		this.$wrap.find("#cis-save-batch").on("click", () => this.savePendingEdits());
+		this.$wrap.find("#cis-discard-batch").on("click", () => {
+			this.state.pendingEdits.clear();
+			this.updateBatchButtons();
+			this.renderGrid();
+		});
+	}
+
+	updateBatchButtons() {
+		const count = this.state.pendingEdits.size;
+		const $save = this.$wrap.find("#cis-save-batch");
+		const $discard = this.$wrap.find("#cis-discard-batch");
+		if (count > 0) {
+			$save.text(__("Save Changes ({0})", [count])).show();
+			$discard.show();
+		} else {
+			$save.hide();
+			$discard.hide();
+		}
+	}
+
+	savePendingEdits() {
+		const edits = Array.from(this.state.pendingEdits.values());
+		if (!edits.length) return;
+		const preview = edits
+			.slice(0, 8)
+			.map((e) => `<li><b>${frappe.utils.escape_html(e.companyLabel)}</b> — ${frappe.utils.escape_html(e.fieldLabel)}: <code>${frappe.utils.escape_html(e.prevVal || "—")}</code> &rarr; <code>${frappe.utils.escape_html(e.newVal || "—")}</code></li>`)
+			.join("");
+		const extra = edits.length > 8 ? `<li><i>${__("...and {0} more", [edits.length - 8])}</i></li>` : "";
+
+		frappe.confirm(
+			__("Save <b>{0}</b> pending change(s)?<ul style=\"margin-top:8px;padding-left:18px;font-size:12px;\">{1}{2}</ul>", [edits.length, preview, extra]),
+			() => {
+				frappe.call({
+					method: "hbs_crm.hbs_crm.cloud_ip_sheet_api.save_cloud_ip_batch",
+					type: "POST",
+					args: {
+						edits: JSON.stringify(edits.map(({ name, fieldname, newVal }) => ({ name, fieldname, value: newVal }))),
+					},
+					callback: (r) => {
+						if (r && !r.exc && r.message) {
+							this.state.pendingEdits.clear();
+							this.updateBatchButtons();
+							frappe.show_alert({
+								message: __("Saved {0} record(s)", [r.message.updated_count || 0]),
+								indicator: "green",
+							});
+							this.fetchData();
+						}
+					},
+				});
+			}
+		);
 	}
 
 	fetchData() {
@@ -130,6 +179,8 @@ class HbsCloudIPSheet {
 				this.state.rows = d.rows || [];
 				this.state.masters = d.masters || [];
 				this.state.vendors = d.vendors || [];
+				this.state.pendingEdits.clear();
+				this.updateBatchButtons();
 				this.renderStats(d.summary || {});
 				this.renderFilterOptions();
 				this.renderGrid();
@@ -167,9 +218,9 @@ class HbsCloudIPSheet {
 	}
 
 	renderGrid() {
-		const $tbody = this.$wrap.find("#cis-tbody");
+		const $groups = this.$wrap.find("#cis-groups");
 		if (!this.state.rows.length) {
-			$tbody.html(`<tr><td colspan="14" class="text-center text-muted py-5">${__("No Cloud IP records found. Click '+ Add Client Row' or 'Import Client Excel' to start.")}</td></tr>`);
+			$groups.html(`<div class="text-center text-muted py-5">${__("No Cloud IP records found. Click '+ Add Client Row' or 'Import Client Excel' to start.")}</div>`);
 			return;
 		}
 
@@ -186,112 +237,169 @@ class HbsCloudIPSheet {
 		const statusOptionsHtml = (selectedStatus) =>
 			STATUS_OPTIONS.map((st) => `<option value="${frappe.utils.escape_html(st)}" ${st === (selectedStatus || "") ? "selected" : ""}>${frappe.utils.escape_html(st || "—")}</option>`).join("");
 
-		let prevIp = null;
-		let ipGroupIdx = -1;
+		const rdpIconSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>`;
+		const masterByIp = new Map(this.state.masters.map((m) => [m.ip, m]));
+		const groups = [];
+		const groupMap = new Map();
+		for (const r of this.state.rows) {
+			const key = r.ip || __("Unassigned");
+			if (!groupMap.has(key)) {
+				const g = { ip: key, rows: [] };
+				groupMap.set(key, g);
+				groups.push(g);
+			}
+			groupMap.get(key).rows.push(r);
+		}
 
-		const html = this.state.rows
-			.map((r, idx) => {
-				const isFirstInIp = r.ip !== prevIp;
-				if (isFirstInIp) {
-					ipGroupIdx++;
-					prevIp = r.ip;
-				}
-				const negCls = isFirstInIp && parseFloat(r.pending_ram) < 0 ? "cis-ram-neg" : "";
-				const isStatusTerminated = String(r.status ?? "").trim().toLowerCase() === "terminated";
-				const isUsersTerminated = String(r.no_of_users ?? "").trim().toLowerCase() === "terminated";
-				const groupCls = `cis-ip-${ipGroupIdx % 6}`;
-				const rowCls = `${groupCls}${isFirstInIp && idx > 0 ? " cis-ip-group-start" : ""}`;
-				const usersCls = isUsersTerminated ? "cis-users-terminated" : "cis-cell-num";
-				const usersVal = frappe.utils.escape_html(r.no_of_users ?? "");
-				const formUrl = `/app/hbs-cloud-ip/${encodeURIComponent(r.name)}`;
-				const serverRamText = isFirstInIp ? this.formatNum(r.server_ram) : "";
-				const pendingRamText = isFirstInIp ? this.formatNum(r.pending_ram) : "";
+		let globalIdx = 0;
+		const cardsHtml = groups
+			.map((g, gIdx) => {
+				const first = g.rows[0] || {};
+				const master = masterByIp.get(g.ip) || {};
+				const vendor = master.vendor || first.vendor || "";
+				const acronis = master.acronis || first.acronis || "—";
+				const serverRam = this.formatNum(first.server_ram ?? master.total_ram ?? 0);
+				const pendingVal = parseFloat(first.pending_ram ?? 0);
+				const pendingText = this.formatNum(pendingVal);
+				const isNeg = pendingVal < 0;
+				const isCollapsed = this.state.collapsedIps.has(g.ip);
+				const groupCls = `cis-group-${gIdx % 6}`;
+
+				const rowsHtml = g.rows
+					.map((r) => {
+						globalIdx++;
+						const isStatusTerminated = String(r.status ?? "").trim().toLowerCase() === "terminated";
+						const isUsersTerminated = String(r.no_of_users ?? "").trim().toLowerCase() === "terminated";
+						const usersCls = isUsersTerminated ? "cis-users-terminated" : "cis-cell-num";
+						const usersVal = frappe.utils.escape_html(r.no_of_users ?? "");
+						const formUrl = `/app/hbs-cloud-ip/${encodeURIComponent(r.name)}`;
+						const rdpUrl = !isStatusTerminated && !isUsersTerminated && r.rdp_url ? r.rdp_url : "";
+						const rdpTarget = rdpUrl ? rdpUrl.replace(/^myrdp:\/\//i, "") : "";
+						const rdpActionsHtml = rdpUrl
+							? `<a href="${frappe.utils.escape_html(rdpUrl)}" class="cis-rdp-btn" title="${frappe.utils.escape_html(__("Open RDP ({0})", [rdpTarget]))}" onclick="event.stopPropagation();">${rdpIconSvg}</a>`
+							: "";
+						return `
+							<tr data-name="${frappe.utils.escape_html(r.name)}">
+								<td style="text-align:center;">
+									<a href="${formUrl}" class="cis-row-link" title="${__("Open Form #{0}", [r.name])}">
+										${globalIdx} <i class="fa fa-external-link" style="font-size:10px;"></i>
+									</a>
+								</td>
+								<td>
+									<div class="cis-ip-cell">
+										<select class="cis-cell-select" style="min-width:130px;" data-name="${frappe.utils.escape_html(r.name)}" data-field="ip" data-prev="${frappe.utils.escape_html(r.ip || "")}">
+											${ipOptionsHtml(r.ip)}
+										</select>
+										${rdpActionsHtml}
+									</div>
+								</td>
+								${cellInput(r, "company_name", "text", "170px")}
+								<td class="${isUsersTerminated ? "cis-cell-terminated" : ""}"><input type="text" list="cis-users-options" class="cis-cell-input ${usersCls}" style="min-width:85px;" data-name="${frappe.utils.escape_html(r.name)}" data-field="no_of_users" data-prev="${usersVal}" value="${usersVal}" /></td>
+								${cellInput(r, "extra_ram", "text", "85px", "cis-cell-num")}
+								<td class="${isStatusTerminated ? "cis-cell-terminated" : ""}">
+									<select class="cis-cell-select ${isStatusTerminated ? "cis-select-terminated" : ""}" style="min-width:135px;" data-name="${frappe.utils.escape_html(r.name)}" data-field="status" data-prev="${frappe.utils.escape_html(r.status || "")}">
+										${statusOptionsHtml(r.status)}
+									</select>
+								</td>
+								${cellInput(r, "remarks", "text", "150px")}
+								${cellInput(r, "contact_name", "text", "120px")}
+								${cellInput(r, "number", "text", "110px")}
+								${cellInput(r, "mail_id", "text", "160px")}
+								<td style="text-align:center;padding:2px 6px;">
+									<button class="btn btn-xs btn-default cis-btn-log" data-name="${frappe.utils.escape_html(r.name)}" title="${__("View Change Log")}">🕒</button>
+								</td>
+							</tr>
+						`;
+					})
+					.join("");
+
 				return `
-					<tr class="${rowCls}" data-name="${frappe.utils.escape_html(r.name)}">
-						<td style="text-align:center;">
-							<a href="${formUrl}" class="cis-row-link" title="${__("Open Form #{0}", [r.name])}">
-								${idx + 1} <i class="fa fa-external-link" style="font-size:10px;"></i>
-							</a>
-						</td>
-						<td>
-							<select class="cis-cell-select" style="min-width:130px;" data-name="${frappe.utils.escape_html(r.name)}" data-field="ip" data-prev="${frappe.utils.escape_html(r.ip || "")}">
-								${ipOptionsHtml(r.ip)}
-							</select>
-						</td>
-						<td class="cis-cell-ro cis-cell-num" data-ro="server_ram">${serverRamText}</td>
-						${cellInput(r, "company_name", "text", "170px")}
-						<td class="${isUsersTerminated ? "cis-cell-terminated" : ""}"><input type="text" list="cis-users-options" class="cis-cell-input ${usersCls}" style="min-width:85px;" data-name="${frappe.utils.escape_html(r.name)}" data-field="no_of_users" data-prev="${usersVal}" value="${usersVal}" /></td>
-						${cellInput(r, "extra_ram", "text", "85px", "cis-cell-num")}
-						<td class="${isStatusTerminated ? "cis-cell-terminated" : ""}">
-							<select class="cis-cell-select ${isStatusTerminated ? "cis-select-terminated" : ""}" style="min-width:135px;" data-name="${frappe.utils.escape_html(r.name)}" data-field="status" data-prev="${frappe.utils.escape_html(r.status || "")}">
-								${statusOptionsHtml(r.status)}
-							</select>
-						</td>
-						${cellInput(r, "remarks", "text", "150px")}
-						<td class="cis-cell-ro cis-cell-num ${negCls}" data-ro="pending_ram">${pendingRamText}</td>
-						<td class="cis-cell-ro cis-cell-center" data-ro="acronis">${frappe.utils.escape_html(r.acronis || "—")}</td>
-						${cellInput(r, "contact_name", "text", "120px")}
-						${cellInput(r, "number", "text", "110px")}
-						${cellInput(r, "mail_id", "text", "160px")}
-						<td style="text-align:center;padding:2px 6px;">
-							<button class="btn btn-xs btn-default cis-btn-log" data-name="${frappe.utils.escape_html(r.name)}" title="${__("View Change Log")}">🕒</button>
-						</td>
-					</tr>
+					<div class="cis-ip-card ${groupCls} ${isCollapsed ? "cis-collapsed" : ""}" data-ip="${frappe.utils.escape_html(g.ip)}">
+						<div class="cis-ip-card-head">
+							<div class="cis-ip-card-left">
+								<span class="cis-collapse-chevron">${isCollapsed ? "▸" : "▾"}</span>
+								<span class="cis-ip-title">${frappe.utils.escape_html(g.ip)}</span>
+								${vendor ? `<span class="cis-ip-badge">${frappe.utils.escape_html(vendor)}</span>` : ""}
+								<span class="cis-ip-meta">${__("{0} clients", [g.rows.length])}</span>
+							</div>
+							<div class="cis-ip-card-right">
+								<span class="cis-ip-metric">${__("RAM")}: <b>${serverRam}</b></span>
+								<span class="cis-ip-metric ${isNeg ? "cis-metric-neg" : ""}">${__("Available RAM")}: <b>${pendingText}</b></span>
+								<span class="cis-ip-metric">${__("Acronis")}: <b>${frappe.utils.escape_html(acronis)}</b></span>
+							</div>
+						</div>
+						<div class="cis-ip-card-body">
+							<div class="cis-grid-wrap">
+								<table class="cis-grid">
+									<thead>
+										<tr>
+											<th style="width:52px;text-align:center;" title="${__("Click row number to open Form")}">${__("# / Open")}</th>
+											<th>${__("IP")}</th>
+											<th>${__("Party Name")}</th>
+											<th style="width:95px;text-align:center;">${__("Users")}</th>
+											<th style="text-align:right;">${__("Extra RAM")}</th>
+											<th style="min-width:140px;">${__("Status")}</th>
+											<th style="min-width:150px;">${__("Remarks")}</th>
+											<th>${__("Name")}</th>
+											<th>${__("Number")}</th>
+											<th>${__("Mail ID")}</th>
+											<th style="width:62px;text-align:center;">${__("Log")}</th>
+										</tr>
+									</thead>
+									<tbody>${rowsHtml}</tbody>
+								</table>
+							</div>
+						</div>
+					</div>
 				`;
 			})
 			.join("");
 
-		$tbody.html(html);
+		$groups.html(cardsHtml);
 
-		const confirmAndSaveCell = ($el) => {
+		const trackCellEdit = ($el) => {
 			const name = $el.attr("data-name");
 			const fieldname = $el.attr("data-field");
 			const prevVal = $el.attr("data-prev") ?? "";
 			const newVal = $el.val() ?? "";
-			if (String(prevVal) === String(newVal)) return;
+			const key = `${name}::${fieldname}`;
+			const $td = $el.closest("td");
 
-			const rowObj = this.state.rows.find((x) => String(x.name) === String(name));
-			const companyLabel = rowObj ? rowObj.company_name : `#${name}`;
-			const fieldLabel = FIELD_LABELS[fieldname] || fieldname;
-
-			frappe.confirm(
-				__("Confirm change for <b>{0}</b>?<br><br><b>{1}:</b> <code>{2}</code> &rarr; <code>{3}</code>", [
-					frappe.utils.escape_html(companyLabel),
-					frappe.utils.escape_html(fieldLabel),
-					frappe.utils.escape_html(prevVal || "—"),
-					frappe.utils.escape_html(newVal || "—"),
-				]),
-				() => {
-					frappe.call({
-						method: "hbs_crm.hbs_crm.cloud_ip_sheet_api.save_cloud_ip_cell",
-						args: { name, fieldname, value: newVal },
-						callback: (r) => {
-							if (r && !r.exc && r.message && r.message.status === "updated") {
-								frappe.show_alert({ message: __("Saved & logged"), indicator: "green" });
-								this.fetchData();
-							} else {
-								$el.val(prevVal);
-							}
-						},
-						error: () => {
-							$el.val(prevVal);
-						},
-					});
-				},
-				() => {
-					$el.val(prevVal);
-				}
-			);
+			if (String(prevVal) === String(newVal)) {
+				this.state.pendingEdits.delete(key);
+				$td.removeClass("cis-cell-dirty");
+			} else {
+				const rowObj = this.state.rows.find((x) => String(x.name) === String(name));
+				this.state.pendingEdits.set(key, {
+					name,
+					fieldname,
+					companyLabel: rowObj ? rowObj.company_name : `#${name}`,
+					fieldLabel: FIELD_LABELS[fieldname] || fieldname,
+					prevVal,
+					newVal,
+				});
+				$td.addClass("cis-cell-dirty");
+			}
+			this.updateBatchButtons();
 		};
 
-		$tbody.find(".cis-cell-input").on("change", (e) => confirmAndSaveCell($(e.currentTarget)));
-		$tbody.find(".cis-cell-select").on("change", (e) => confirmAndSaveCell($(e.currentTarget)));
-		$tbody.find(".cis-cell-input").on("keydown", (e) => {
+		$groups.find(".cis-ip-card-head").on("click", (e) => {
+			const $card = $(e.currentTarget).closest(".cis-ip-card");
+			const ip = $card.attr("data-ip");
+			$card.toggleClass("cis-collapsed");
+			const collapsed = $card.hasClass("cis-collapsed");
+			if (collapsed) this.state.collapsedIps.add(ip);
+			else this.state.collapsedIps.delete(ip);
+			$card.find(".cis-collapse-chevron").text(collapsed ? "▸" : "▾");
+		});
+		$groups.find(".cis-cell-input").on("change", (e) => trackCellEdit($(e.currentTarget)));
+		$groups.find(".cis-cell-select").on("change", (e) => trackCellEdit($(e.currentTarget)));
+		$groups.find(".cis-cell-input").on("keydown", (e) => {
 			if (e.key === "Enter") {
 				$(e.currentTarget).blur();
 			}
 		});
-		$tbody.find(".cis-btn-log").on("click", (e) => {
+		$groups.find(".cis-btn-log").on("click", (e) => {
 			const name = $(e.currentTarget).attr("data-name");
 			this.openHistoryDialog(name);
 		});
@@ -350,11 +458,11 @@ class HbsCloudIPSheet {
 							<div style="font-weight:700; color:#0f172a;">${fmtRam(total)}</div>
 						</div>
 						<div style="background:#fff; border:1px solid #e2e8f0; border-radius:6px; padding:6px;">
-							<div style="color:#64748b; font-size:10px; text-transform:uppercase;">${__("Used RAM")}</div>
+							<div style="color:#64748b; font-size:10px; text-transform:uppercase;">${__("Allocated RAM")}</div>
 							<div style="font-weight:700; color:#0f172a;">${fmtRam(used)}</div>
 						</div>
 						<div style="background:${remBg}; border:1px solid ${remColor}33; border-radius:6px; padding:6px;">
-							<div style="color:${remColor}; font-size:10px; text-transform:uppercase;">${__("Remaining RAM")}</div>
+							<div style="color:${remColor}; font-size:10px; text-transform:uppercase;">${__("Available RAM")}</div>
 							<div style="font-weight:700; color:${remColor};">${fmtRam(remaining)}${rowRam > 0 ? ` → ${fmtRam(afterRemaining)}` : ""}</div>
 						</div>
 					</div>
