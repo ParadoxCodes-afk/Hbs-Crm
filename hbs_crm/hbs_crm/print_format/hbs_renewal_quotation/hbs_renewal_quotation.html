@@ -207,9 +207,9 @@
                     {{ (doc.address or doc.portal_address or '').strip().replace('\n', '<br>') }}
                 </div>
                 {% endif %}
-                {% if doc.gstin or doc.director_gst %}
+                {% if doc.gstin  %}
                 <div style="font-size: 10.5px; font-weight: normal; margin-top: 3px;">
-                    GSTIN: {{ doc.gstin or doc.director_gst }}
+                    GSTIN: {{ doc.gstin  }}
                 </div>
                 {% endif %}
             </td>

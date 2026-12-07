@@ -443,6 +443,10 @@ def sync_incentives(data=None, **kwargs):
 	import json, math
 	from frappe.utils import flt, now_datetime
 
+	is_batch_raw = kwargs.get("is_batch")
+	if is_batch_raw is None and hasattr(frappe, "form_dict") and frappe.form_dict:
+		is_batch_raw = frappe.form_dict.get("is_batch")
+
 	if data is None:
 		for k in ("Incentive", "incentive", "incentives", "data", "records", "sales", "items"):
 			if k in kwargs and kwargs[k]:
@@ -455,6 +459,8 @@ def sync_incentives(data=None, **kwargs):
 			if raw_body:
 				parsed = json.loads(raw_body)
 				if isinstance(parsed, dict):
+					if is_batch_raw is None:
+						is_batch_raw = parsed.get("is_batch")
 					data = parsed.get("data") or parsed.get("records") or parsed.get("incentives") or [parsed]
 				elif isinstance(parsed, list):
 					data = parsed
@@ -481,7 +487,14 @@ def sync_incentives(data=None, **kwargs):
 			frappe.throw(_("Invalid JSON payload passed to sync_incentives."), title=_("Invalid Data"))
 
 	if isinstance(data, dict):
+		if is_batch_raw is None:
+			is_batch_raw = data.get("is_batch")
 		data = data.get("data") or data.get("records") or [data]
+
+	is_batch = (
+		is_batch_raw is True
+		or str(is_batch_raw or "").strip().lower() in ("1", "true", "yes", "y", "t")
+	)
 
 	if not data or not isinstance(data, list):
 		frappe.throw(_("Payload must be a list of records or {'data': [...]}."), title=_("Invalid Data"))
@@ -720,12 +733,21 @@ def sync_incentives(data=None, **kwargs):
 	# Determine active period start date (DataF date)
 	period_from = top_from_date or (min(incoming_from_dates) if incoming_from_dates else None)
 
-	# Execute atomic full-snapshot sync (single transaction: DELETE all existing rows + INSERT new records)
+	# Execute atomic company-scoped snapshot sync (skip DELETE when is_batch=True)
 	BATCH_SIZE = 100
 	inserted_count = 0
 
 	try:
-		frappe.db.sql("DELETE FROM `tabHbs Incentive Sheet`")
+		if not is_batch:
+			if incoming_companies:
+				frappe.db.sql(
+					"DELETE FROM `tabHbs Incentive Sheet` WHERE `company_name` IN %s",
+					[tuple(incoming_companies)],
+				)
+			else:
+				frappe.db.sql(
+					"DELETE FROM `tabHbs Incentive Sheet` WHERE (`company_name` IS NULL OR `company_name` = '')"
+				)
 
 		for i in range(0, len(parsed_rows), BATCH_SIZE):
 			batch = parsed_rows[i:i + BATCH_SIZE]

@@ -136,6 +136,19 @@ class TestPortalSyncPure(unittest.TestCase):
 		self.assertEqual(res["expiry_details"]["serial_data"]["org_name"], "Ok")
 		self.assertEqual(err, "Invalid key")
 
+		empty_session = _FakeSession({
+			"primary": _FakeResponse(200, {"expiry_details": {"serial_status": 1, "serial_data": {}}}),
+		})
+		empty_res, _, empty_err = fetch_portal_payload(empty_session, "https://x.test/p", ["primary"], "888")
+		self.assertIsNone(empty_res)
+		self.assertEqual(empty_err, "Serial not mapped or inactive in portal")
+
+		down_session = _FakeSession({"primary": _FakeResponse(502, None)})
+		down_res, down_raw, down_err = fetch_portal_payload(down_session, "https://x.test/p", ["primary"], "999")
+		self.assertIsNone(down_res)
+		self.assertIsNone(down_raw)
+		self.assertEqual(down_err, "Portal API unreachable / timeout")
+
 
 class TestTallyRenewalRules(unittest.TestCase):
 	def test_format_tally_version(self):

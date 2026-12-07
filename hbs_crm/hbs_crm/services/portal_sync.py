@@ -54,8 +54,8 @@ def safe_parse_portal_date(val) -> datetime.date | None:
 
 def build_tally_portal_url(base_url: str, apikey: str, serial: str) -> str:
 	"""Build full Tally Portal API URL supporting base endpoint, placeholders, or full query URL."""
-	if not base_url:
-		base_url = "https://tallysolutions.com/api/v1/serialexpiry?apikey=<APIKEY>&slnum=<SERIAL>"
+	if not base_url or not base_url.strip():
+		raise ValueError("base_url is required.")
 
 	base_url = base_url.strip()
 
@@ -126,9 +126,11 @@ def fetch_portal_payload(
 		if resp and isinstance(resp, dict):
 			exp_det = resp.get("expiry_details")
 			if isinstance(exp_det, dict):
-				serial_status = int(exp_det.get("serial_status") or 0) if str(exp_det.get("serial_status") or "").isdigit() else 0
-				has_data = bool(exp_det.get("serial_data"))
-				if serial_status == 1 or has_data:
+				serial_data = exp_det.get("serial_data")
+				has_data = isinstance(serial_data, dict) and any(
+					v not in (None, "", {}) for v in serial_data.values()
+				)
+				if has_data:
 					res = resp
 					break
 				api_msg = exp_det.get("message")
@@ -140,6 +142,9 @@ def fetch_portal_payload(
 				last_err = exp_det.strip()
 			elif resp.get("message"):
 				last_err = str(resp.get("message")).strip()
+
+	if res is None and last_raw is None:
+		last_err = "Portal API unreachable / timeout"
 
 	return res, last_raw, last_err
 
@@ -199,11 +204,7 @@ def map_portal_payload_to_fields(res: dict, only_expiry: bool = False) -> tuple[
 
 def check_portal_record(name: str, only_expiry: bool = False) -> dict:
 	"""Sync a single Hbs Tally Renewal record with Tally Portal API."""
-	only_expiry = bool(
-		frappe.utils.cint(only_expiry)
-		or (isinstance(only_expiry, str) and only_expiry.lower() in ("true", "1"))
-		or only_expiry is True
-	)
+	only_expiry = bool(frappe.utils.cint(only_expiry) or str(only_expiry).strip().lower() == "true")
 
 	doc = frappe.get_doc("Hbs Tally Renewal", name)
 	user = frappe.session.user if frappe.session else "System"
@@ -248,7 +249,8 @@ def check_portal_record(name: str, only_expiry: bool = False) -> dict:
 			}
 
 		if not only_expiry:
-			doc.crm_ref = "MOVED OUT"
+			if raw_resp is not None:
+				doc.crm_ref = "MOVED OUT"
 			doc.status = "error"
 			doc.error = str(last_err)
 			doc.flags.in_api_sync = True
@@ -276,6 +278,8 @@ def sync_portal_batch_records(names) -> dict:
 			names = json.loads(names)
 		except Exception:
 			names = [names]
+	if not isinstance(names, (list, tuple)):
+		names = [names]
 
 	if not names:
 		return {
@@ -294,16 +298,17 @@ def sync_portal_batch_records(names) -> dict:
 			"crm_status", "acc_expiry_date", "previous_tss_expiry_date", "last_tss_renewal_date",
 		],
 	)
-	rows_by_name = {r["name"]: r for r in rows_list}
+	rows_by_name = {str(r["name"]): r for r in rows_list}
 
 	pre_results: dict[str, dict] = {}
 	eligible: list[tuple[str, str, str]] = []
 
-	for name in names:
-		row = rows_by_name.get(name)
+	for raw_name in names:
+		key = str(raw_name)
+		row = rows_by_name.get(key)
 		if not row:
-			pre_results[name] = {
-				"name": name,
+			pre_results[key] = {
+				"name": raw_name,
 				"company_name": "-",
 				"serial": "-",
 				"status": "failed",
@@ -311,10 +316,11 @@ def sync_portal_batch_records(names) -> dict:
 			}
 			continue
 
+		name = row["name"]
 		company = (row.get("cc_acc_name") or row.get("portal_acc_name") or str(name)).strip()
 		serial = str(row.get("tally_serial") or "").strip()
 		if not serial:
-			pre_results[name] = {
+			pre_results[key] = {
 				"name": name,
 				"company_name": company,
 				"serial": "-",
@@ -324,7 +330,7 @@ def sync_portal_batch_records(names) -> dict:
 			continue
 
 		if (row.get("crm_ref") or "").strip().upper() not in VALID_BATCH_STATUSES:
-			pre_results[name] = {
+			pre_results[key] = {
 				"name": name,
 				"company_name": company,
 				"serial": serial,
@@ -363,12 +369,15 @@ def sync_portal_batch_records(names) -> dict:
 	total_fields_updated = 0
 	dirty = False
 
-	for name in names:
-		if name in pre_results:
+	for raw_name in names:
+		key = str(raw_name)
+		if key in pre_results:
 			failed += 1
-			results.append(pre_results[name])
+			results.append(pre_results[key])
 			continue
 
+		row = rows_by_name[key]
+		name = row["name"]
 		company, serial = eligible_map[name]
 		res, raw_resp, last_err = fetched.get(name, (None, None, "Portal sync returned no data"))
 		if res and isinstance(res, dict):
@@ -380,7 +389,6 @@ def sync_portal_batch_records(names) -> dict:
 				"error": None,
 				"crm_ref": "ACTIVE",
 			}
-			row = rows_by_name.get(name) or {}
 			old_exp = row.get("acc_expiry_date")
 			new_exp = updates.get("acc_expiry_date")
 			if old_exp and new_exp:
@@ -411,19 +419,14 @@ def sync_portal_batch_records(names) -> dict:
 			})
 		else:
 			err_msg = last_err or "Portal sync returned no data"
-			if str(err_msg).strip().upper() == "SUCCESS":
-				err_msg = "Serial not mapped or inactive in portal"
-			frappe.db.set_value(
-				"Hbs Tally Renewal",
-				name,
-				{
-					"response": json.dumps(raw_resp, indent=2) if raw_resp is not None else None,
-					"crm_ref": "MOVED OUT",
-					"status": "error",
-					"error": str(err_msg),
-				},
-				update_modified=True,
-			)
+			err_updates = {
+				"response": json.dumps(raw_resp, indent=2) if raw_resp is not None else None,
+				"status": "error",
+				"error": str(err_msg),
+			}
+			if raw_resp is not None:
+				err_updates["crm_ref"] = "MOVED OUT"
+			frappe.db.set_value("Hbs Tally Renewal", name, err_updates, update_modified=True)
 			dirty = True
 			failed += 1
 			results.append({
