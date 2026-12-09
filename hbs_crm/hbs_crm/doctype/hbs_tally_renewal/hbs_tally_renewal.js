@@ -42,16 +42,16 @@ frappe.ui.form.on("Hbs Tally Renewal", {
 				open_email_dialog(frm);
 			}, __("Actions"));
 
-			// Take Over Renewal button (when current user is not Executive 1 and renewal is Lost or inactive > 15 days)
+			// Take Over Renewal button (when current user is not Executive 1 and renewal is Lost or Pending & inactive > 15 days)
 			if (frm.doc.crm_ex_1 !== frappe.session.user) {
-				let is_lost = (
-					(frm.doc.crm_status || "").trim().toLowerCase() === "lost" ||
-					(frm.doc.crm_stage || "").trim().toLowerCase() === "lost"
-				);
+				let status = (frm.doc.crm_status || "").trim().toLowerCase();
+				let stage = (frm.doc.crm_stage || "").trim().toLowerCase();
+				let is_lost = status === "lost" || stage === "lost";
+				let is_pending = status === "pending";
 				let last_date = frm.doc.last_remarks_date || frm.doc.contact_on || frm.doc.creation;
 				let diff = last_date ? frappe.datetime.get_diff(frappe.datetime.get_today(), last_date) : 999;
 
-				if (is_lost || diff > 15) {
+				if (is_lost || (is_pending && diff > 15)) {
 					let label = is_lost ? __("⚡ Take Over & Revive") : __("⚡ Take Over Renewal");
 					let confirm_msg = is_lost
 						? __("Are you sure you want to revive and take over lost Renewal #{0}? You will become Executive 1.", [frm.doc.name])

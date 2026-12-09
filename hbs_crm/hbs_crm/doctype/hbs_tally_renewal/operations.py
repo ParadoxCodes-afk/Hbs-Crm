@@ -55,10 +55,10 @@ def check_duplicate_renewal(serial=None, current_renewal_name=None):
 	dup["executive_full_name"] = frappe.db.get_value("User", exec_user, "full_name") or exec_user
 	dup["creation_date"] = frappe.utils.formatdate(dup.creation, "dd/MM/yyyy") if dup.creation else ""
 
-	is_lost = (
-		str(dup.get("crm_status") or "").strip().lower() == "lost"
-		or str(dup.get("crm_stage") or "").strip().lower() == "lost"
-	)
+	status = str(dup.get("crm_status") or "").strip().lower()
+	stage = str(dup.get("crm_stage") or "").strip().lower()
+	is_lost = status == "lost" or stage == "lost"
+	is_pending = status == "pending"
 	dup["is_lost"] = is_lost
 
 	last_date = dup.get("last_remarks_date") or dup.get("contact_on") or dup.get("creation")
@@ -72,7 +72,7 @@ def check_duplicate_renewal(serial=None, current_renewal_name=None):
 		dup["days_inactive"] = 0
 		dup["last_remarks_date_formatted"] = ""
 
-	dup["is_inactive"] = is_lost or (dup.get("days_inactive", 0) > 15)
+	dup["is_inactive"] = is_lost or (is_pending and dup.get("days_inactive", 0) > 15)
 	return dup
 
 
@@ -87,12 +87,17 @@ def take_over_renewal(renewal_name):
 	if doc.crm_ex_1 == user:
 		frappe.throw(_("You are already assigned as Executive 1 on this renewal."), title=_("Invalid Action"))
 
-	is_lost = (
-		str(doc.crm_status or "").strip().lower() == "lost"
-		or str(doc.crm_stage or "").strip().lower() == "lost"
-	)
+	status = str(doc.crm_status or "").strip().lower()
+	stage = str(doc.crm_stage or "").strip().lower()
+	is_lost = status == "lost" or stage == "lost"
+	is_pending = status == "pending"
 
 	if not is_lost:
+		if not is_pending:
+			frappe.throw(
+				_("Only Lost renewals or Pending renewals inactive for more than 15 days can be taken over."),
+				title=_("Invalid Status"),
+			)
 		last_date = doc.last_remarks_date or doc.contact_on or doc.creation
 		days_diff = frappe.utils.date_diff(frappe.utils.getdate(), frappe.utils.getdate(last_date))
 		if days_diff <= 15:
