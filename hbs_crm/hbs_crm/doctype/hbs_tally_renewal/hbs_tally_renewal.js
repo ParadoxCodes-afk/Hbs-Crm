@@ -20,7 +20,11 @@ frappe.ui.form.on("Hbs Tally Renewal", {
 			frm.set_value("crm_ex_1", frappe.session.user);
 		}
 
-		if (!frm.is_new() && (frm.doc.tally_serial || frm.doc.tss_tally_serial)) {
+		if (
+			!frm.is_new()
+			&& (frm.doc.tally_serial || frm.doc.tss_tally_serial)
+			&& (frm.doc.crm_ref || "").trim().toUpperCase() === "ACTIVE"
+		) {
 			auto_sync_portal_on_open(frm);
 		}
 
@@ -1393,8 +1397,8 @@ function check_and_warn_duplicate_serial(frm) {
 function auto_sync_portal_on_open(frm) {
 	if (frm._is_syncing_portal || frm._portal_synced) return;
 
-	// Cooldown: 15 minutes (900000 ms) so it syncs once, then waits 15 mins before syncing again.
-	const COOLDOWN_MS = 15 * 60 * 1000;
+	// Cooldown: 5 minutes (300000 ms) so it syncs once, then waits 5 mins before syncing again.
+	const COOLDOWN_MS = 5 * 60 * 1000;
 	let last_sync = localStorage.getItem("hbs_portal_sync_" + frm.doc.name);
 	let now = Date.now();
 	if (last_sync && (now - parseInt(last_sync, 10)) < COOLDOWN_MS) {
@@ -1424,6 +1428,10 @@ function auto_sync_portal_on_open(frm) {
 					message: __("Portal expiry synced"),
 					indicator: "green"
 				}, 3);
+			} else if (r && r.message && r.message.clear_portal_expiry) {
+				frm.doc.portal_expiry_date = null;
+				frm.refresh_field("portal_expiry_date");
+				update_portal_expiry_style(frm);
 			}
 		},
 		error: function () {

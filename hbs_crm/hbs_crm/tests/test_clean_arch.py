@@ -23,6 +23,7 @@ from hbs_crm.hbs_crm.doctype.hbs_tally_renewal.rules import (
 from hbs_crm.hbs_crm.services.portal_sync import (
 	build_tally_portal_url,
 	fetch_portal_payload,
+	is_confirmed_moved_out_response,
 	map_portal_payload_to_fields,
 	safe_parse_portal_date,
 )
@@ -125,6 +126,10 @@ class TestPortalSyncPure(unittest.TestCase):
 		self.assertEqual(exp_updates, {"portal_expiry_date": datetime.date(2026, 12, 31)})
 		self.assertEqual(exp_synced, ["Portal Expiry Date"])
 
+		no_exp_updates, _, no_exp_unsynced = map_portal_payload_to_fields({"expiry_details": {"serial_data": {"org_name": "Ok"}}}, only_expiry=True)
+		self.assertIsNone(no_exp_updates["portal_expiry_date"])
+		self.assertIn("Portal Expiry Date", no_exp_unsynced)
+
 	def test_fetch_portal_payload_falls_back_to_secondary_key(self):
 		session = _FakeSession({
 			"primary": _FakeResponse(200, {"expiry_details": {"serial_status": 0, "message": "Invalid key"}}),
@@ -148,6 +153,22 @@ class TestPortalSyncPure(unittest.TestCase):
 		self.assertIsNone(down_res)
 		self.assertIsNone(down_raw)
 		self.assertEqual(down_err, "Portal API unreachable / timeout")
+
+	def test_is_confirmed_moved_out_response(self):
+		# Exact real Tally Portal "not tagged" response -> MOVED OUT
+		self.assertTrue(is_confirmed_moved_out_response({
+			"status_code": "T200",
+			"status_message": "SUCCESS",
+			"expiry_details": {"serial_status": 0, "serial_data": "This Serial Number is not tagged to you !"},
+		}))
+		self.assertTrue(is_confirmed_moved_out_response({"expiry_details": {"serial_status": 0, "serial_data": {}}}))
+		# Rate-limit / auth / ambiguous empty response (no serial_status=0) -> must NOT mark MOVED OUT
+		self.assertFalse(is_confirmed_moved_out_response(None))
+		self.assertFalse(is_confirmed_moved_out_response({"message": "Too many requests"}))
+		self.assertFalse(is_confirmed_moved_out_response({"expiry_details": {"serial_status": 1, "serial_data": {}}}))
+		self.assertFalse(is_confirmed_moved_out_response({"expiry_details": {"serial_status": 0, "message": "Invalid API Key", "serial_data": {}}}))
+		self.assertFalse(is_confirmed_moved_out_response({"expiry_details": {"serial_status": 0, "message": "Rate limit exceeded", "serial_data": {}}}))
+		self.assertFalse(is_confirmed_moved_out_response({"expiry_details": {"serial_status": 1, "serial_data": {"org_name": "Ok"}}}))
 
 
 class TestTallyRenewalRules(unittest.TestCase):

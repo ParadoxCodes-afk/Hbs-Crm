@@ -33,7 +33,49 @@ PORTAL_FIELD_TABLE = (
 	("rfm_segment", "rfm_segment", "RFM Segment", False),
 )
 
-VALID_BATCH_STATUSES = {"ACTIVE", "MOVED OUT"}
+VALID_BATCH_STATUSES = {"ACTIVE"}
+
+_TRANSIENT_OR_AUTH_ERROR_TOKENS = (
+	"invalid key",
+	"invalid api",
+	"api key",
+	"apikey",
+	"unauthorized",
+	"forbidden",
+	"rate",
+	"limit",
+	"too many",
+	"timeout",
+	"timed out",
+	"try again",
+	"busy",
+	"unavailable",
+	"maintenance",
+	"internal error",
+)
+
+
+def is_confirmed_moved_out_response(raw_resp: dict | None) -> bool:
+	"""Return True only when portal explicitly reports serial_status=0 / not tagged (not auth/rate-limit/transient)."""
+	if not isinstance(raw_resp, dict):
+		return False
+	exp_det = raw_resp.get("expiry_details")
+	if not isinstance(exp_det, dict):
+		return False
+	serial_data = exp_det.get("serial_data")
+	if isinstance(serial_data, dict) and any(v not in (None, "", {}) for v in serial_data.values()):
+		return False
+	msg = str(
+		(serial_data if isinstance(serial_data, str) else "")
+		or exp_det.get("message")
+		or raw_resp.get("message")
+		or ""
+	).strip().lower()
+	if any(tok in msg for tok in _TRANSIENT_OR_AUTH_ERROR_TOKENS):
+		return False
+	if "not tagged" in msg:
+		return True
+	return exp_det.get("serial_status") == 0
 
 
 def safe_parse_portal_date(val) -> datetime.date | None:
@@ -133,7 +175,7 @@ def fetch_portal_payload(
 				if has_data:
 					res = resp
 					break
-				api_msg = exp_det.get("message")
+				api_msg = (serial_data if isinstance(serial_data, str) else None) or exp_det.get("message")
 				if api_msg and str(api_msg).strip().upper() != "SUCCESS":
 					last_err = str(api_msg).strip()
 				else:
@@ -195,8 +237,10 @@ def map_portal_payload_to_fields(res: dict, only_expiry: bool = False) -> tuple[
 				updates["acc_expiry_date"] = parsed_date
 			synced_fields.append("Portal Expiry Date")
 		else:
+			updates["portal_expiry_date"] = None
 			unsynced_fields.append("Portal Expiry Date")
 	else:
+		updates["portal_expiry_date"] = None
 		unsynced_fields.append("Portal Expiry Date")
 
 	return updates, synced_fields, unsynced_fields
@@ -211,7 +255,7 @@ def check_portal_record(name: str, only_expiry: bool = False) -> dict:
 	if not is_owner_or_admin(user) and not frappe.has_permission(doc=doc, ptype="read", user=user):
 		frappe.throw(_("You do not have permission to sync this renewal."), title=_("Permission Denied"))
 
-	serial = str(doc.tally_serial or "").strip()
+	serial = str(doc.tally_serial or doc.tss_tally_serial or "").strip()
 	if not serial:
 		frappe.throw(_("Tally Serial Number is required."), title=_("Serial Number Missing"))
 
@@ -248,9 +292,19 @@ def check_portal_record(name: str, only_expiry: bool = False) -> dict:
 				"portal_expiry_date": str(doc.portal_expiry_date or ""),
 			}
 
-		if not only_expiry:
-			if raw_resp is not None:
+		confirmed_moved_out = is_confirmed_moved_out_response(raw_resp)
+		if confirmed_moved_out:
+			doc.portal_expiry_date = None
+			if not only_expiry:
 				doc.crm_ref = "MOVED OUT"
+				doc.status = "error"
+				doc.error = str(last_err)
+			doc.flags.in_api_sync = True
+			doc.save(ignore_permissions=True)
+			frappe.db.commit()
+			return {"status": "error", "message": last_err, "clear_portal_expiry": True}
+
+		if not only_expiry:
 			doc.status = "error"
 			doc.error = str(last_err)
 			doc.flags.in_api_sync = True
@@ -335,7 +389,7 @@ def sync_portal_batch_records(names) -> dict:
 				"company_name": company,
 				"serial": serial,
 				"status": "skipped",
-				"message": f"Skipped: Reference status ({row.get('crm_ref') or 'Blank'}) not Active/Moved Out",
+				"message": f"Skipped: Reference status ({row.get('crm_ref') or 'Blank'}) is not Active",
 			}
 			continue
 
@@ -348,7 +402,7 @@ def sync_portal_batch_records(names) -> dict:
 			adapter = HTTPAdapter(pool_connections=20, pool_maxsize=20)
 			session.mount("https://", adapter)
 			session.mount("http://", adapter)
-			with ThreadPoolExecutor(max_workers=min(15, len(eligible))) as pool:
+			with ThreadPoolExecutor(max_workers=min(5, len(eligible))) as pool:
 				future_map = {
 					pool.submit(fetch_portal_payload, session, base_url, keys_to_try, serial): name
 					for name, _, serial in eligible
@@ -424,8 +478,9 @@ def sync_portal_batch_records(names) -> dict:
 				"status": "error",
 				"error": str(err_msg),
 			}
-			if raw_resp is not None:
+			if is_confirmed_moved_out_response(raw_resp):
 				err_updates["crm_ref"] = "MOVED OUT"
+				err_updates["portal_expiry_date"] = None
 			frappe.db.set_value("Hbs Tally Renewal", name, err_updates, update_modified=True)
 			dirty = True
 			failed += 1
