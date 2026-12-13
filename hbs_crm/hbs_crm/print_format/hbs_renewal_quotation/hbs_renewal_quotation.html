@@ -223,7 +223,7 @@
                     <tr>
                         <td style="border: none; padding: 2px 0;">DATE</td>
                         <td style="border: none; padding: 2px 0; text-align: center;">:</td>
-                        <td style="border: none; padding: 2px 0;">{{ frappe.utils.formatdate(doc.quotation_date or frappe.utils.nowdate(), "dd-MMM-yy") }}</td>
+                        <td style="border: none; padding: 2px 0;">{{ frappe.utils.formatdate( frappe.utils.nowdate(), "dd-MMM-yy") }}</td>
                     </tr>
                     {% if doc.tss_tally_serial or doc.tally_serial %}
                     <tr>
