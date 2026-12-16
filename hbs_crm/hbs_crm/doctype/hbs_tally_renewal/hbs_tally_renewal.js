@@ -41,6 +41,12 @@ frappe.ui.form.on("Hbs Tally Renewal", {
 				open_follow_up_dialog(frm);
 			}).addClass("btn-primary");
 
+			if ((frm.doc.crm_status || "").trim().toUpperCase() === "SOLD") {
+				frm.add_custom_button(__("Create Billing"), function () {
+					open_billing_request_dialog(frm);
+				});
+			}
+
 			// All users with view permission can send TSS quotation email to client
 			frm.add_custom_button(__("Send Quotation to Client"), function () {
 				open_email_dialog(frm);
@@ -192,6 +198,14 @@ function check_if_owner_or_admin(callback) {
 }
 
 function setup_field_permissions(frm) {
+	frm.set_df_property("customer", "read_only", 1);
+	frappe.call({
+		method: "hbs_crm.hbs_crm.billing_api.can_edit_renewal_customer",
+		callback(r) {
+			if (r && r.message) frm.set_df_property("customer", "read_only", 0);
+		},
+	});
+
 	// Quote calculation fields are read-only
 	["total_before_tax", "total_tax", "total_after_tax", "final_total"].forEach(fn => {
 		frm.set_df_property(fn, "read_only", 1);
@@ -1875,5 +1889,264 @@ function bind_tickets_events(frm, field, serialNo) {
 				}
 			});
 		});
+}
+
+function open_billing_request_dialog(frm) {
+	const GST_STATE_CODES = {
+		"01": "Jammu and Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh",
+		"05": "Uttarakhand", "06": "Haryana", "07": "Delhi", "08": "Rajasthan",
+		"09": "Uttar Pradesh", "10": "Bihar", "11": "Sikkim", "12": "Arunachal Pradesh",
+		"13": "Nagaland", "14": "Manipur", "15": "Mizoram", "16": "Tripura",
+		"17": "Meghalaya", "18": "Assam", "19": "West Bengal", "20": "Jharkhand",
+		"21": "Odisha", "22": "Chhattisgarh", "23": "Madhya Pradesh", "24": "Gujarat",
+		"26": "Dadra and Nagar Haveli and Daman and Diu", "27": "Maharashtra", "29": "Karnataka",
+		"30": "Goa", "31": "Lakshadweep", "32": "Kerala", "33": "Tamil Nadu",
+		"34": "Puducherry", "35": "Andaman and Nicobar Islands", "36": "Telangana",
+		"37": "Andhra Pradesh", "38": "Ladakh", "97": "Other Territory",
+	};
+	const detectEdition = (text) => {
+		const t = (text || "").toLowerCase();
+		if (t.includes("auditor")) return "Auditor";
+		if (t.includes("gold")) return "Gold";
+		if (t.includes("silver")) return "Silver";
+		return "";
+	};
+
+	frappe.call({
+		method: "hbs_crm.hbs_crm.billing_api.get_billing_prefill",
+		type: "GET",
+		args: { renewal_name: frm.doc.name },
+		freeze: true,
+		callback(r) {
+			if (!r || !r.message) return;
+			const p = r.message;
+			const INDIAN_STATES = p.state_options || "";
+			let selectedCustomerAddress = p.customer_address || "";
+			let selectedCustomerContact = "";
+			let isNewContact = true;
+			let productEdition = detectEdition(p.item_title || p.item_name || frm.doc.edition);
+			const ADD_NEW_CONTACT = "+ Add New Contact";
+			const contactMap = {};
+			const contactLabels = [];
+			(p.client_contacts || []).forEach((c) => {
+				if (c.label) {
+					contactMap[c.label] = c;
+					contactLabels.push(c.label);
+				}
+			});
+			contactLabels.push(ADD_NEW_CONTACT);
+			const setContactReadOnly = (d, locked) => {
+				const ro = locked ? 1 : 0;
+				["contact_person", "mobile", "email"].forEach((fn) => {
+					const f = d.fields_dict[fn];
+					if (f) {
+						f.df.read_only = ro;
+						f.refresh();
+					}
+				});
+			};
+			const addressMap = {};
+			const addressTitles = [];
+			(p.client_addresses || []).forEach((a) => {
+				if (a.address_title && a.address) {
+					addressMap[a.address_title] = a;
+					addressTitles.push(a.address_title);
+				}
+			});
+			const recalcTotals = (d) => {
+				const qty = flt(d.get_value("qty") || 0);
+				const rate = flt(d.get_value("rate") || 0);
+				const amount = flt(qty * rate, 2);
+				const total_gst = flt(amount * 0.18, 2);
+				const comp = (d.get_value("company_state") || p.company_state || "").trim().toLowerCase();
+				const party = (d.get_value("party_state") || "").trim().toLowerCase();
+				const is_intra = Boolean(comp && party && comp === party);
+
+				d.set_value("amount", amount);
+				d.set_value("gst_type", is_intra ? "CGST + SGST" : "IGST");
+				if (is_intra) {
+					const cgst = flt(total_gst / 2, 2);
+					d.set_value("cgst_amount", cgst);
+					d.set_value("sgst_amount", flt(total_gst - cgst, 2));
+					d.set_value("igst_amount", 0);
+				} else {
+					d.set_value("cgst_amount", 0);
+					d.set_value("sgst_amount", 0);
+					d.set_value("igst_amount", total_gst);
+				}
+				d.set_value("gst_amount", total_gst);
+				d.set_value("grand_total", flt(amount + total_gst, 2));
+			};
+
+			const d = new frappe.ui.Dialog({
+				title: __("Create Billing Request"),
+				size: "large",
+				fields: [
+					{ fieldtype: "Date", fieldname: "billing_date", label: __("Billing Date"), default: p.billing_date, reqd: 1 },
+					{ fieldtype: "Data", fieldname: "serial_no", label: __("Serial No"), default: p.serial_no, reqd: 1 },
+					{ fieldtype: "Data", fieldname: "party_name", label: __("Party Name"), default: p.party_name, read_only: p.customer ? 1 : 0 },
+					{ fieldtype: "Data", fieldname: "company_state", label: __("Company State"), default: p.company_state || "", read_only: 1 },
+					{ fieldtype: "Column Break" },
+					{
+						fieldtype: "Data",
+						fieldname: "gst_no",
+						label: __("GST No"),
+						default: p.gst_no,
+						onchange: () => {
+							const code = (d.get_value("gst_no") || "").trim().slice(0, 2);
+							if (GST_STATE_CODES[code] && !d.get_value("party_state")) {
+								d.set_value("party_state", GST_STATE_CODES[code]);
+							}
+							recalcTotals(d);
+						},
+					},
+					{
+						fieldtype: "Select",
+						fieldname: "party_state",
+						label: __("Party State"),
+						options: INDIAN_STATES,
+						default: p.party_state || "",
+						reqd: 1,
+						onchange: () => recalcTotals(d),
+					},
+					{
+						fieldtype: "Select",
+						fieldname: "contact_select",
+						label: __("Select Contact"),
+						options: contactLabels.join("\n"),
+						default: ADD_NEW_CONTACT,
+						onchange: () => {
+							const chosen = d.get_value("contact_select");
+							if (chosen === ADD_NEW_CONTACT) {
+								selectedCustomerContact = "";
+								isNewContact = true;
+								d.set_value("contact_person", "");
+								d.set_value("mobile", "");
+								d.set_value("email", "");
+								setContactReadOnly(d, false);
+							} else if (contactMap[chosen]) {
+								const c = contactMap[chosen];
+								selectedCustomerContact = c.name || "";
+								isNewContact = false;
+								d.set_value("contact_person", c.contact_person || "");
+								d.set_value("mobile", c.mobile || "");
+								d.set_value("email", c.email || "");
+								setContactReadOnly(d, true);
+							}
+						},
+					},
+					{ fieldtype: "Data", fieldname: "contact_person", label: __("Customer Name"), default: "", reqd: 1, read_only: 0 },
+					{ fieldtype: "Data", fieldname: "mobile", label: __("Mobile"), default: "", reqd: 1, read_only: 0 },
+					{ fieldtype: "Data", fieldname: "email", label: __("Email"), default: "", reqd: 1, read_only: 0 },
+					{ fieldtype: "Section Break" },
+					{
+						fieldtype: "Select",
+						fieldname: "address_select",
+						label: __("Select Client Address"),
+						options: addressTitles.join("\n"),
+						default: p.default_address_title || addressTitles[0] || "",
+						hidden: addressTitles.length ? 0 : 1,
+						onchange: () => {
+							const picked = addressMap[d.get_value("address_select")];
+							if (!picked) return;
+							selectedCustomerAddress = picked.name || "";
+							d.set_value("address", picked.address);
+							d.set_value("gst_no", picked.gstin || p.gst_no || "");
+							const code = (d.get_value("gst_no") || "").trim().slice(0, 2);
+							const nextState = picked.state || p.party_state || GST_STATE_CODES[code] || "";
+							if (nextState) d.set_value("party_state", nextState);
+							recalcTotals(d);
+						},
+					},
+					{ fieldtype: "Small Text", fieldname: "address", label: __("Address"), default: p.address },
+					{ fieldtype: "Section Break", label: __("Item & Pricing") },
+					{
+						fieldtype: "Link",
+						fieldname: "item_name",
+						label: __("Item Name"),
+						options: "Hbs Product",
+						default: p.item_name || "",
+						read_only: 1,
+						reqd: 1,
+					},
+					{
+						fieldtype: "Link",
+						fieldname: "billing_item",
+						label: __("Billing Item"),
+						options: "Hbs Billing Item",
+						reqd: 1,
+						get_query: () => {
+							const filters = { is_active: 1 };
+							const ed = productEdition || detectEdition(d.get_value("edition"));
+							if (ed) filters.edition = ed;
+							return { filters };
+						},
+						onchange: () => {
+							const bi = d.get_value("billing_item");
+							if (!bi) return;
+							frappe.db.get_value("Hbs Billing Item", bi, ["edition", "duration", "pricing_type", "rate"]).then((res) => {
+								const v = res && res.message;
+								if (!v) return;
+								if (v.edition) d.set_value("edition", v.edition);
+								if (v.duration) d.set_value("duration", v.duration);
+								if (v.pricing_type) d.set_value("pricing_type", v.pricing_type);
+								if (flt(v.rate) > 0) d.set_value("rate", flt(v.rate));
+								recalcTotals(d);
+							});
+						},
+					},
+					{ fieldtype: "Select", fieldname: "edition", label: __("Gold / Silver / Auditor"), options: "\nGold\nSilver\nAuditor", default: productEdition || "" },
+					{ fieldtype: "Select", fieldname: "duration", label: __("1 Year / 2 Year"), options: "1 Year\n2 Year", default: p.duration || "1 Year", reqd: 1 },
+					{ fieldtype: "Select", fieldname: "pricing_type", label: __("MRP / Non MRP"), options: "MRP\nNon MRP", default: p.pricing_type || "MRP", reqd: 1 },
+					{ fieldtype: "Int", fieldname: "no_of_users", label: __("No of Users"), default: p.no_of_users },
+					{ fieldtype: "Column Break" },
+					{ fieldtype: "Float", fieldname: "qty", label: __("Qty"), default: p.qty || 1, reqd: 1, onchange: () => recalcTotals(d) },
+					{ fieldtype: "Currency", fieldname: "rate", label: __("Rate"), default: p.rate || 0, reqd: 1, onchange: () => recalcTotals(d) },
+					{ fieldtype: "Currency", fieldname: "amount", label: __("Amount (Excl. GST)"), read_only: 1, default: p.amount || 0 },
+					{ fieldtype: "Select", fieldname: "gst_type", label: __("GST Type"), options: "\nCGST + SGST\nIGST", read_only: 1, default: p.gst_type || "" },
+					{ fieldtype: "Currency", fieldname: "cgst_amount", label: __("CGST (9%)"), read_only: 1, depends_on: "eval:doc.gst_type === 'CGST + SGST'", default: p.cgst_amount || 0 },
+					{ fieldtype: "Currency", fieldname: "sgst_amount", label: __("SGST (9%)"), read_only: 1, depends_on: "eval:doc.gst_type === 'CGST + SGST'", default: p.sgst_amount || 0 },
+					{ fieldtype: "Currency", fieldname: "igst_amount", label: __("IGST (18%)"), read_only: 1, depends_on: "eval:doc.gst_type === 'IGST'", default: p.igst_amount || 0 },
+					{ fieldtype: "Currency", fieldname: "gst_amount", label: __("Total GST (18%)"), read_only: 1, default: 0 },
+					{ fieldtype: "Currency", fieldname: "grand_total", label: __("Grand Total"), read_only: 1, default: 0 },
+					{ fieldtype: "Section Break" },
+					{ fieldtype: "Small Text", fieldname: "description", label: __("Description"), default: p.description || "" },
+					{ fieldtype: "Section Break", label: __("Executives & Commission") },
+					{ fieldtype: "Link", fieldname: "executive_1", label: __("Executive 1"), options: "User", default: p.executive_1 },
+					{ fieldtype: "Check", fieldname: "has_commission", label: __("Commission"), default: 0 },
+					{ fieldtype: "Column Break" },
+					{ fieldtype: "Link", fieldname: "executive_2", label: __("Executive 2"), options: "User", default: p.executive_2 },
+					{ fieldtype: "Currency", fieldname: "commission_amount", label: __("Commission Amount"), depends_on: "eval:doc.has_commission" },
+				],
+				primary_action_label: __("Save Draft Sales Invoice"),
+				primary_action(values) {
+					values.tally_renewal = p.tally_renewal;
+					values.customer = p.customer;
+					values.company = p.company;
+					values.customer_address = selectedCustomerAddress;
+					values.customer_contact = selectedCustomerContact;
+					values.is_new_contact = isNewContact ? 1 : 0;
+					frappe.call({
+						method: "hbs_crm.hbs_crm.billing_api.create_billing_request",
+						type: "POST",
+						args: { data: JSON.stringify(values) },
+						freeze: true,
+						callback(res) {
+							if (res && !res.exc && res.message) {
+								d.hide();
+								const inv = res.message.name;
+								frappe.show_alert({
+									message: __("Draft Sales Invoice {0} created for approval", [`<a href='/app/sales-invoice/${inv}'><b>${inv}</b></a>`]),
+									indicator: "green",
+								});
+							}
+						},
+					});
+				},
+			});
+			d.show();
+			recalcTotals(d);
+		},
+	});
 }
 

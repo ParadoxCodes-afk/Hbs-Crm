@@ -10,14 +10,14 @@ class HbsCRMSettings(Document):
 	def on_update(self):
 		self.sync_outstanding_statuses()
 		self.sync_cloud_ip_user_roles()
+		self.sync_billing_approver_roles()
 
-	def sync_cloud_ip_user_roles(self):
-		role_name = "Cloud IP User"
+	def _sync_role_from_table(self, role_name, rows):
 		if not frappe.db.exists("Role", role_name):
 			frappe.get_doc({"doctype": "Role", "role_name": role_name, "desk_access": 1}).insert(
 				ignore_permissions=True
 			)
-		allowed = {row.user for row in (self.get("cloud_ip_allowed_users") or []) if row.user}
+		allowed = {row.user for row in (rows or []) if row.user}
 		current = set(
 			frappe.get_all("Has Role", filters={"role": role_name, "parenttype": "User"}, pluck="parent")
 		)
@@ -27,6 +27,12 @@ class HbsCRMSettings(Document):
 		for user in current - allowed:
 			if frappe.db.exists("User", user):
 				frappe.get_doc("User", user).remove_roles(role_name)
+
+	def sync_cloud_ip_user_roles(self):
+		self._sync_role_from_table("Cloud IP User", self.get("cloud_ip_allowed_users"))
+
+	def sync_billing_approver_roles(self):
+		self._sync_role_from_table("Billing Approver", self.get("billing_approvers"))
 
 	def sync_outstanding_statuses(self):
 		options = [""]

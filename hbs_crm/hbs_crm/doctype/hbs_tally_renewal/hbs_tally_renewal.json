@@ -15,6 +15,7 @@
   "description_section",
   "notes",
   "person_detail_section",
+  "customer",
   "tss_tally_serial",
   "license",
   "tally_version",
@@ -218,6 +219,13 @@
    "fieldname": "person_detail_section",
    "fieldtype": "Section Break",
    "label": "Person Detail"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Customer",
+   "options": "Customer"
   },
   {
    "fieldname": "tss_tally_serial",

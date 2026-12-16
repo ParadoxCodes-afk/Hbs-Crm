@@ -443,10 +443,12 @@ def update_secondary_data_from_excel(file_url):
 			return None
 		s = str(val).strip()
 		upper = s.upper()
+		is_erp9 = "ERP9" in upper or "ERP 9" in upper or "ERP.9" in upper
+		prefix = "TALLY.ERP9" if is_erp9 else "TALLY PRIME"
+		for kw in ("AUDITOR", "GOLD", "SILVER"):
+			if kw in upper:
+				return f"{prefix} {kw}"
 		for kw, target in (
-			("AUDITOR", "TALLY PRIME AUDITOR"),
-			("GOLD", "TALLY PRIME GOLD"),
-			("SILVER", "TALLY PRIME SILVER"),
 			("SERVER", "TALLY PRIME SERVER"),
 			("RENTAL", "RENTAL"),
 			("NEW CASE", "NEW CASE"),
@@ -702,10 +704,13 @@ def update_master_data_from_excel(file_url):
 			return None, None
 		s = str(val).strip()
 		u = s.upper()
+		is_erp9 = "ERP9" in u or "ERP 9" in u or "ERP.9" in u
+		f_prefix = "Tally.ERP9" if is_erp9 else "Tally Prime"
+		l_prefix = "TALLY.ERP9" if is_erp9 else "TALLY PRIME"
+		for kw, title_kw in (("SILVER", "Silver"), ("GOLD", "Gold"), ("AUDITOR", "Auditor")):
+			if kw in u:
+				return f"{f_prefix} {title_kw}", f"{l_prefix} {kw}"
 		for kw, f_label, l_label in (
-			("SILVER", "Tally Prime Silver", "TALLY PRIME SILVER"),
-			("GOLD", "Tally Prime Gold", "TALLY PRIME GOLD"),
-			("AUDITOR", "Tally Prime Auditor", "TALLY PRIME AUDITOR"),
 			("SERVER", "Tally Prime Server", "TALLY PRIME SERVER"),
 			("RENTAL", "Tally Prime Rental", "RENTAL"),
 		):
@@ -970,4 +975,81 @@ def update_master_data_from_excel(file_url):
 		"updated_count": updated_count,
 		"skipped_count": len(failed_rows),
 		"failed_rows": failed_rows,
+	}
+
+
+@frappe.whitelist()
+def sync_customers_from_excel(file_url: str):
+	"""Sync Hbs Tally Renewal.customer from an uploaded Excel (.xlsx/.xls) matched by Tally Serial."""
+	if not is_owner_or_admin():
+		frappe.throw(_("Only Owner or Admin can sync customers."), frappe.PermissionError)
+
+	headers, rows = _read_uploaded_workbook_rows(file_url, lower_headers=True)
+	if not headers:
+		frappe.throw(_("Excel file has no header row."))
+
+	serial_aliases = {"tss tally serial", "tally serial", "serial", "serial no", "serial number", "tss_tally_serial", "tally_serial"}
+	cust_aliases = {"customer", "customer name", "ledger name", "ledger_name", "party name", "party_name", "account name"}
+	master_aliases = {"master id", "master_id"}
+
+	serial_idx = next((i for i, h in enumerate(headers) if h in serial_aliases), None)
+	cust_idx = next((i for i, h in enumerate(headers) if h in cust_aliases), None)
+	master_idx = next((i for i, h in enumerate(headers) if h in master_aliases), None)
+
+	if serial_idx is None or (cust_idx is None and master_idx is None):
+		frappe.throw(_("Excel must contain a Serial column (e.g. 'Tally Serial') and a Customer column (e.g. 'Customer' or 'Master ID')."))
+
+	serial_to_renewal = {}
+	for r in frappe.get_all("Hbs Tally Renewal", fields=["name", "tss_tally_serial", "tally_serial"]):
+		for s in (r.tss_tally_serial, r.tally_serial):
+			key = str(s or "").strip()
+			if key and key not in serial_to_renewal:
+				serial_to_renewal[key] = r.name
+
+	cust_by_name, cust_by_label, cust_by_master = {}, {}, {}
+	for c in frappe.get_all("Customer", fields=["name", "customer_name", "hbs_master_id"]):
+		cust_by_name[c.name.strip().lower()] = c.name
+		if c.customer_name:
+			cust_by_label[c.customer_name.strip().lower()] = c.name
+		if c.hbs_master_id:
+			cust_by_master[str(c.hbs_master_id).strip()] = c.name
+
+	def _clean_cell(val):
+		if val is None:
+			return ""
+		if isinstance(val, float) and val.is_integer():
+			return str(int(val))
+		return str(val).strip()
+
+	updated, renewal_not_found, customer_not_found, skipped = 0, 0, 0, 0
+	for row in rows:
+		serial = _clean_cell(row[serial_idx] if serial_idx < len(row) else "")
+		cust_raw = _clean_cell(row[cust_idx] if cust_idx is not None and cust_idx < len(row) else "")
+		master_raw = _clean_cell(row[master_idx] if master_idx is not None and master_idx < len(row) else "")
+		if not serial or (not cust_raw and not master_raw):
+			skipped += 1
+			continue
+
+		renewal_name = serial_to_renewal.get(serial)
+		if not renewal_name:
+			renewal_not_found += 1
+			continue
+
+		cust_name = (
+			(cust_by_master.get(master_raw) if master_raw else None)
+			or cust_by_name.get(cust_raw.lower())
+			or cust_by_label.get(cust_raw.lower())
+		)
+		if not cust_name:
+			customer_not_found += 1
+			continue
+
+		frappe.db.set_value("Hbs Tally Renewal", renewal_name, "customer", cust_name, update_modified=False)
+		updated += 1
+
+	return {
+		"updated": updated,
+		"renewal_not_found": renewal_not_found,
+		"customer_not_found": customer_not_found,
+		"skipped": skipped,
 	}

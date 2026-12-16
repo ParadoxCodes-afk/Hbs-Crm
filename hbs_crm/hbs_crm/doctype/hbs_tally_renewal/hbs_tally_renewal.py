@@ -16,6 +16,7 @@ from hbs_crm.hbs_crm.doctype.hbs_tally_renewal.rules import (
 	format_tally_version,
 	is_genuine_tally_serial,
 )
+from hbs_crm.hbs_crm.services.access_policy import is_owner_or_admin
 from hbs_crm.hbs_crm.services.portal_sync import safe_parse_portal_date
 
 
@@ -166,6 +167,8 @@ class HbsTallyRenewal(Document):
 		self.calculate_totals()
 		self.validate_executive_permission()
 		self.validate_alteration_locks()
+		if not self.is_new() and self.has_value_changed("customer") and not is_owner_or_admin():
+			frappe.throw(_("Only Owner or Admin can edit Customer."), frappe.PermissionError)
 
 		# Capture previous_tss_expiry_date and auto-stamp on renewal/status changes
 		old_doc = self.get_doc_before_save() if not self.is_new() else None

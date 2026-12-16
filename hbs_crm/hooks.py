@@ -53,8 +53,8 @@ add_to_apps_screen = [
 # page_js = {"page" : "public/js/file.js"}
 
 # include js in doctype views
-# doctype_js = {"doctype" : "public/js/doctype.js"}
-# doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
+doctype_js = {"Sales Invoice": "public/js/sales_invoice_billing.js"}
+doctype_list_js = {"Sales Invoice": "public/js/sales_invoice_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
@@ -99,7 +99,8 @@ add_to_apps_screen = [
 # after_install = "hbs_crm.install.after_install"
 after_migrate = [
 	"hbs_crm.hbs_crm.doctype.hbs_crm_lead.hbs_crm_lead.backfill_last_remarks",
-	"hbs_crm.hbs_crm.doctype.hbs_incentive_sheet.hbs_incentive_sheet.ensure_incentive_viewer_role_and_profile"
+	"hbs_crm.hbs_crm.doctype.hbs_incentive_sheet.hbs_incentive_sheet.ensure_incentive_viewer_role_and_profile",
+	"hbs_crm.hbs_crm.billing_api.ensure_erpnext_billing_fields",
 ]
 
 # Uninstallation
@@ -156,7 +157,11 @@ doc_events = {
 	"support_ticket": {
 		"after_insert": "hbs_crm.hbs_crm.ticket_activity_bridge.on_ticket_insert",
 		"on_update": "hbs_crm.hbs_crm.ticket_activity_bridge.on_ticket_update",
-	}
+	},
+	"Sales Invoice": {
+		"validate": "hbs_crm.hbs_crm.billing_api.validate_sales_invoice_billing",
+		"before_submit": "hbs_crm.hbs_crm.billing_api.before_submit_sales_invoice",
+	},
 }
 
 # Scheduled Tasks

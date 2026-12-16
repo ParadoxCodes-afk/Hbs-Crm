@@ -670,6 +670,11 @@ frappe.listview_settings["Hbs Tally Renewal"] = {
 			listview.page.add_inner_button(__("⚡ Quick Edit Records"), () => {
 				open_owner_bulk_edit_dialog(listview);
 			}, __("Operations"));
+
+			// Sync Customer from Excel (Admin & Owner only)
+			listview.page.add_inner_button(__("🔄 Sync Customer"), () => {
+				open_sync_customer_dialog(listview);
+			}, __("Operations"));
 		});
 	}
 };
@@ -2281,4 +2286,41 @@ function apply_expiry_row_colors(listview) {
 			$listRow.css("background-color", "#dbeafe");
 		}
 	});
+}
+
+function open_sync_customer_dialog(listview) {
+	const d = new frappe.ui.Dialog({
+		title: __("Sync Customer from Excel"),
+		fields: [
+			{
+				fieldtype: "Attach",
+				fieldname: "file_url",
+				label: __("Select Excel File (.xlsx / .xls)"),
+				reqd: 1,
+			},
+		],
+		primary_action_label: __("Sync"),
+		primary_action(values) {
+			frappe.call({
+				method: "hbs_crm.hbs_crm.doctype.hbs_tally_renewal.importers.sync_customers_from_excel",
+				args: { file_url: values.file_url },
+				freeze: true,
+				callback(r) {
+					if (!r || !r.message) return;
+					d.hide();
+					const m = r.message;
+					frappe.msgprint({
+						title: __("Sync Customer Complete"),
+						indicator: "green",
+						message: __(
+							"Updated: <b>{0}</b><br>Renewal Not Found: <b>{1}</b><br>Customer Not Found: <b>{2}</b><br>Skipped: <b>{3}</b>",
+							[m.updated, m.renewal_not_found, m.customer_not_found, m.skipped]
+						),
+					});
+					listview.refresh();
+				},
+			});
+		},
+	});
+	d.show();
 }
