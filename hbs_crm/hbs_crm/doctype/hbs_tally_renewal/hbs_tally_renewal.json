@@ -224,7 +224,7 @@
    "fieldname": "customer",
    "fieldtype": "Link",
    "in_standard_filter": 1,
-   "label": "Customer",
+   "label": "Billing Customer",
    "options": "Customer"
   },
   {
@@ -1166,8 +1166,9 @@
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
+ "link_display_mode": "Search",
  "links": [],
- "modified": "2026-11-25 17:22:09.411248",
+ "modified": "2026-12-18 13:25:47.789408",
  "modified_by": "Administrator",
  "module": "Hbs Crm",
  "name": "Hbs Tally Renewal",

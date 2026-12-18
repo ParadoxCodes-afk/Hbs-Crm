@@ -1,10 +1,11 @@
 """ERPNext-backed Billing prefill, Draft Sales Invoice creation, commission lock, and GET API."""
 
 import json
+import re
 import frappe
 from frappe import _
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-from frappe.utils import cstr, flt, today
+from frappe.utils import cstr, flt, today, validate_email_address
 from hbs_crm.hbs_crm.api import _safe_date
 from hbs_crm.hbs_crm.services.access_policy import is_owner_or_admin
 
@@ -205,8 +206,85 @@ def can_edit_renewal_customer() -> bool:
 	return bool(is_owner_or_admin())
 
 
+def _get_fy_bounds(posting_date=None):
+	"""Return (fy_start, fy_end) date strings for the Financial Year of posting_date."""
+	d = frappe.utils.getdate(posting_date or today())
+	try:
+		from erpnext.accounts.utils import get_fiscal_year
+
+		fy = get_fiscal_year(d, as_dict=True)
+		return str(fy.year_start_date), str(fy.year_end_date)
+	except Exception:
+		start_year = d.year if d.month >= 4 else d.year - 1
+		return f"{start_year}-04-01", f"{start_year + 1}-03-31"
+
+
+def _get_serial_invoices(serial_no):
+	serial = cstr(serial_no or "").strip()
+	if not serial:
+		return []
+	rows = frappe.get_all(
+		"Sales Invoice",
+		filters={"hbs_tally_serial": serial},
+		fields=["name", "posting_date", "hbs_billing_item", "grand_total", "docstatus", "customer_name", "hbs_executive_1", "hbs_no_of_users"],
+		order_by="posting_date desc, creation desc",
+		limit_page_length=50,
+	)
+	status_map = {0: "Draft", 1: "Submitted", 2: "Cancelled"}
+	for r in rows:
+		r["posting_date"] = str(r.get("posting_date") or "")
+		r["status_label"] = status_map.get(r.get("docstatus"), "Draft")
+	return rows
+
+
+def _find_fy_duplicate_invoice(serial_no, posting_date=None, exclude_name=None):
+	serial = cstr(serial_no or "").strip()
+	if not serial:
+		return None
+	fy_start, fy_end = _get_fy_bounds(posting_date)
+	filters = {
+		"hbs_tally_serial": serial,
+		"docstatus": ["in", [0, 1]],
+		"posting_date": ["between", [fy_start, fy_end]],
+	}
+	if exclude_name:
+		filters["name"] = ["!=", exclude_name]
+	return frappe.db.get_value(
+		"Sales Invoice",
+		filters,
+		["name", "posting_date", "docstatus", "grand_total"],
+		as_dict=True,
+	)
+
+
+@frappe.whitelist(methods=["GET"])
+def get_serial_billing_history(serial_no):
+	if not (frappe.has_permission("Hbs Tally Renewal", "read") or frappe.has_permission("Sales Invoice", "read")):
+		frappe.throw(_("Permission Denied"), frappe.PermissionError)
+	return {
+		"bills": _get_serial_invoices(serial_no),
+		"fy_existing_bill": _find_fy_duplicate_invoice(serial_no, today()),
+		"can_override": bool(is_owner_or_admin()),
+	}
+
+
 def validate_sales_invoice_billing(doc, method=None):
 	"""Enforce HBS Tally Billing validation and commission lock on ERPNext Sales Invoice."""
+	if doc.get("hbs_tally_serial") and doc.docstatus != 2 and not is_owner_or_admin():
+		dup = _find_fy_duplicate_invoice(
+			doc.hbs_tally_serial,
+			doc.posting_date,
+			exclude_name=None if doc.is_new() else doc.name,
+		)
+		if dup:
+			status = "Submitted" if dup.docstatus == 1 else "Draft"
+			frappe.throw(
+				_("{0} bill {1} (Date: {2}) already exists for Serial {3} in this Financial Year.").format(
+					status, dup.name, frappe.utils.formatdate(dup.posting_date, "dd-MM-yyyy"), doc.hbs_tally_serial
+				),
+				frappe.ValidationError,
+			)
+
 	if doc.get("hbs_billing_item") and not doc.get("hbs_edition"):
 		doc.hbs_edition = frappe.db.get_value("Hbs Billing Item", doc.hbs_billing_item, "edition")
 
@@ -349,8 +427,6 @@ def get_billing_prefill(renewal_name):
 	"""Return prefill payload from ERPNext Customer + Address (by hbs_tally_serial) with Hbs Tally Renewal fallback."""
 	renewal = frappe.get_doc("Hbs Tally Renewal", renewal_name)
 	renewal.check_permission("read")
-	if not frappe.has_permission("Sales Invoice", "create"):
-		frappe.throw(_("You are not authorized to create a Sales Invoice."), frappe.PermissionError)
 
 	serial = cstr(renewal.tss_tally_serial or renewal.tally_serial or "").strip()
 	customer_doc = None
@@ -417,6 +493,9 @@ def get_billing_prefill(renewal_name):
 		"amount": amount,
 		"duration": "1 Year",
 		"pricing_type": "MRP",
+		"fy_existing_bill": _find_fy_duplicate_invoice(serial, today()),
+		"can_override_fy": bool(is_owner_or_admin()),
+		"previous_bills": _get_serial_invoices(serial),
 	}
 
 
@@ -448,22 +527,53 @@ def _resolve_or_create_customer(payload):
 		"hbs_tally_serial": serial or None,
 		"hbs_no_of_users": payload.get("no_of_users") or 0,
 	})
-	cust.insert()
+	cust.insert(ignore_permissions=True)
 	return cust.name
+
+
+def _split_address_lines(raw, fallback="India"):
+	"""Split string or list address into (address_line1, address_line2), max 140 chars each."""
+	if isinstance(raw, list):
+		lines = [cstr(x).strip() for x in raw if cstr(x).strip()]
+	else:
+		text = cstr(raw or "").strip()
+		if "\n" in text:
+			lines = [x.strip() for x in text.splitlines() if x.strip()]
+		elif len(text) > 140 and "," in text:
+			parts = [p.strip() for p in text.split(",") if p.strip()]
+			line1, line2_parts = "", []
+			for p in parts:
+				cand = f"{line1}, {p}" if line1 else p
+				if len(cand) <= 140 and not line2_parts:
+					line1 = cand
+				else:
+					line2_parts.append(p)
+			lines = [x for x in (line1, ", ".join(line2_parts)) if x]
+		elif len(text) > 140:
+			lines = [text[:140].strip(), text[140:280].strip()]
+		elif text:
+			lines = [text]
+		else:
+			lines = []
+	line1 = (lines[0] if lines else cstr(fallback or "India").strip())[:140]
+	line2 = (", ".join(lines[1:]) if len(lines) > 1 else "")[:140]
+	return line1, line2
 
 
 def _resolve_or_create_customer_address(customer_name, payload):
 	if payload.get("customer_address") and frappe.db.exists("Address", payload.get("customer_address")):
 		return payload.get("customer_address")
-	addr_text = cstr(payload.get("address") or "").strip()
+	addr_raw = payload.get("address")
 	party_state = cstr(payload.get("party_state") or "").strip()
-	if not addr_text and not party_state:
+	if not addr_raw and not party_state:
 		return None
+	line1, line2 = _split_address_lines(addr_raw, fallback=party_state or "India")
 	addr = frappe.get_doc({
 		"doctype": "Address",
-		"address_title": cstr(payload.get("party_name") or customer_name).strip(),
+		"address_title": cstr(payload.get("party_name") or customer_name).strip()[:130],
 		"address_type": "Billing",
-		"address_line1": addr_text or party_state,
+		"address_line1": line1,
+		"address_line2": line2,
 		"city": party_state or "India",
 		"state": party_state,
 		"country": "India",
@@ -473,7 +583,7 @@ def _resolve_or_create_customer_address(customer_name, payload):
 		"is_primary_address": 1,
 		"links": [{"link_doctype": "Customer", "link_name": customer_name}],
 	})
-	addr.insert()
+	addr.insert(ignore_permissions=True)
 	return addr.name
 
 
@@ -506,7 +616,7 @@ def _resolve_or_create_customer_contact(customer_name, payload):
 	if mobile:
 		contact_doc["phone_nos"] = [{"phone": mobile, "is_primary_mobile_no": 1}]
 	contact = frappe.get_doc(contact_doc)
-	contact.insert()
+	contact.insert(ignore_permissions=True)
 
 	cust_updates = {"customer_primary_contact": contact.name}
 	if mobile:
@@ -563,19 +673,33 @@ def _apply_gst_template(si, company, is_intra):
 @frappe.whitelist(methods=["POST"])
 def create_billing_request(data):
 	"""Create a Draft ERPNext Sales Invoice from the Tally Renewal billing dialog."""
-	if not frappe.has_permission("Sales Invoice", "create"):
-		frappe.throw(_("You are not authorized to create a Sales Invoice."), frappe.PermissionError)
-
 	payload = json.loads(data) if isinstance(data, str) else dict(data or {})
+	if payload.get("tally_renewal") and frappe.db.exists("Hbs Tally Renewal", payload.get("tally_renewal")):
+		frappe.get_doc("Hbs Tally Renewal", payload.get("tally_renewal")).check_permission("read")
+	elif not (frappe.has_permission("Hbs Tally Renewal", "read") or frappe.has_permission("Sales Invoice", "create")):
+		frappe.throw(_("You are not authorized to create a billing request."), frappe.PermissionError)
 	if not cstr(payload.get("billing_item") or "").strip():
 		frappe.throw(_("Billing Item is compulsory."), frappe.ValidationError)
+
+	serial_no = cstr(payload.get("serial_no") or "").strip()
+	billing_date = payload.get("billing_date") or today()
+	if serial_no and not is_owner_or_admin():
+		dup = _find_fy_duplicate_invoice(serial_no, billing_date)
+		if dup:
+			status = "Submitted" if dup.docstatus == 1 else "Draft"
+			frappe.throw(
+				_("{0} bill {1} (Date: {2}) already exists for Serial {3} in this Financial Year.").format(
+					status, dup.name, frappe.utils.formatdate(dup.posting_date, "dd-MM-yyyy"), serial_no
+				),
+				frappe.ValidationError,
+			)
 
 	if not (
 		cstr(payload.get("contact_person") or "").strip()
 		and cstr(payload.get("mobile") or "").strip()
 		and cstr(payload.get("email") or "").strip()
 	):
-		frappe.throw(_("Customer Name, Mobile, and Email are compulsory."), frappe.ValidationError)
+		frappe.throw(_("Contact Person Name, Mobile, and Email are compulsory."), frappe.ValidationError)
 
 	company = payload.get("company") or _get_default_company()
 	if not company:
@@ -620,7 +744,7 @@ def create_billing_request(data):
 		"hbs_commission_amount": flt(payload.get("commission_amount") or 0),
 	})
 	_apply_gst_template(si, company, is_intra)
-	si.insert()
+	si.insert(ignore_permissions=True)
 	if payload.get("tally_renewal") and frappe.db.exists("Hbs Tally Renewal", payload.get("tally_renewal")):
 		if not frappe.db.get_value("Hbs Tally Renewal", payload.get("tally_renewal"), "customer"):
 			frappe.db.set_value("Hbs Tally Renewal", payload.get("tally_renewal"), "customer", customer)
@@ -686,10 +810,13 @@ def get_billing_records(from_date=None, to_date=None):
 		for a in frappe.get_all(
 			"Address",
 			filters={"name": ["in", addr_names]},
-			fields=["name", "address_line1", "address_line2", "city", "state", "pincode", "country", "phone", "email_id"],
+			fields=["name", "address_title", "is_primary_address", "address_line1", "address_line2", "city", "state", "pincode", "country", "phone", "email_id", "hbs_gstin"],
 		):
 			parts = [p for p in (a.address_line1, a.address_line2, a.city, a.state, a.pincode) if cstr(p).strip()]
 			addr_info[a.name] = {
+				"address_title": cstr(a.address_title or "").strip(),
+				"is_primary_address": 1 if a.is_primary_address else 0,
+				"hbs_gstin": cstr(a.get("hbs_gstin") or "").strip().upper(),
 				"address_line1": cstr(a.address_line1 or "").strip(),
 				"address_line2": cstr(a.address_line2 or "").strip(),
 				"city": cstr(a.city or "").strip(),
@@ -819,13 +946,14 @@ def get_billing_records(from_date=None, to_date=None):
 			"voucher_type": "Sales",
 			"voucher_date": str(r.get("posting_date") or ""),
 			"party_name": r.get("customer_name"),
+			"address_name": "Primary" if (addr_entry.get("is_primary_address") or not addr_entry.get("address_title")) else addr_entry.get("address_title"),
 			"address": address_list,
 			"state": party_state,
 			"pincode": addr_entry.get("pincode") or "",
 			"country": addr_entry.get("country") or "India",
 			"mobile_no": cstr(r.get("contact_mobile") or addr_entry.get("phone") or "").strip(),
 			"email": cstr(r.get("contact_email") or addr_entry.get("email_id") or "").strip(),
-			"gst_no": r.get("tax_id") or "",
+			"gst_no": addr_entry.get("hbs_gstin") or r.get("tax_id") or "",
 			"tally_renewal": r.get("hbs_tally_renewal") or "",
 			"no_of_users": r.get("hbs_no_of_users") or 0,
 			"has_commission": r.get("hbs_has_commission") or 0,
@@ -870,10 +998,12 @@ def _upsert_linked_address(customer_name, title, addr_text, state, country, pinc
 			if aname != existing:
 				frappe.db.set_value("Address", aname, "is_primary_address", 0)
 
+	line1, line2 = _split_address_lines(addr_text, fallback=state or "India")
 	fields = {
 		"address_title": cstr(title or "")[:130],
 		"address_type": "Billing",
-		"address_line1": addr_text or state or "India",
+		"address_line1": line1,
+		"address_line2": line2,
 		"city": state or "India",
 		"state": state,
 		"country": country or "India",
@@ -894,6 +1024,44 @@ def _upsert_linked_address(customer_name, title, addr_text, state, country, pinc
 	})
 	doc.insert()
 	return doc.name
+
+
+def _extract_valid_mobiles(raw):
+	text = cstr(raw or "").strip()
+	if not text:
+		return []
+	out, seen = [], set()
+	for tok in re.findall(r"\+?\d[\d\s\-()]{5,18}\d", text):
+		digits = re.sub(r"\D", "", tok)
+		if not (7 <= len(digits) <= 15):
+			continue
+		cleaned = f"+{digits}" if tok.strip().startswith("+") else digits
+		if cleaned not in seen:
+			seen.add(cleaned)
+			out.append(cleaned)
+	return out
+
+
+def _extract_valid_emails(raw):
+	text = cstr(raw or "").strip()
+	if not text:
+		return []
+	out, seen = [], set()
+	for cand in re.findall(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", text):
+		valid = validate_email_address(cand, throw=False)
+		if valid and valid.lower() not in seen:
+			seen.add(valid.lower())
+			out.append(valid)
+	return out
+
+
+def _raw_address_from_dict(d):
+	addr = d.get("address")
+	if isinstance(addr, list):
+		return addr
+	if d.get("address_line1") or d.get("address_line2"):
+		return [d.get("address_line1"), d.get("address_line2")]
+	return cstr(addr or "").strip()
 
 
 @frappe.whitelist(methods=["POST"])
@@ -939,9 +1107,11 @@ def sync_customers(data=None, **kwargs):
 			continue
 
 		gstin = cstr(row.get("gstin") or "").strip().upper()
-		mobile_no = cstr(row.get("mobile_no") or "").strip()
-		email = cstr(row.get("email") or "").strip()
-		primary_addr = cstr(row.get("address") or "").strip()
+		mobiles = _extract_valid_mobiles(row.get("mobile_no"))
+		emails = _extract_valid_emails(row.get("email"))
+		mobile_no = mobiles[0] if mobiles else ""
+		email = emails[0] if emails else ""
+		primary_addr = _raw_address_from_dict(row)
 		primary_state = cstr(row.get("state") or "").strip() or state_from_gstin(gstin)
 		pincode = cstr(row.get("pincode") or "").strip()
 
@@ -974,7 +1144,7 @@ def sync_customers(data=None, **kwargs):
 				"mobile_no": mobile_no or None,
 				"email_id": email or None,
 			})
-			cust.insert()
+			cust.insert(ignore_permissions=True)
 			action = "created"
 			created += 1
 
@@ -996,14 +1166,14 @@ def sync_customers(data=None, **kwargs):
 			if not isinstance(ma, dict):
 				continue
 			ma_name = cstr(ma.get("address_name") or "").strip()
-			ma_addr = cstr(ma.get("address") or "").strip()
+			ma_addr = _raw_address_from_dict(ma)
 			ma_gstin = cstr(ma.get("gstin") or "").strip().upper()
 			ma_state = cstr(ma.get("state") or "").strip() or state_from_gstin(ma_gstin)
 			if not (ma_name and (ma_addr or ma_state)):
 				continue
 			_upsert_linked_address(
 				customer_name=cust.name,
-				title=f"{ledger_name} - {ma_name}",
+				title=ma_name,
 				addr_text=ma_addr,
 				state=ma_state,
 				country=cstr(ma.get("country") or "India").strip(),
@@ -1013,38 +1183,52 @@ def sync_customers(data=None, **kwargs):
 			)
 			addr_count += 1
 
-		if mobile_no or email:
-			existing_contact_names = frappe.get_all(
-				"Dynamic Link",
-				filters={"link_doctype": "Customer", "link_name": cust.name, "parenttype": "Contact"},
-				pluck="parent",
-			)
-			matched_contact = None
-			if existing_contact_names:
-				matched_contact = frappe.db.get_value(
-					"Contact",
-					{"name": ["in", existing_contact_names], "is_primary_contact": 1},
-					"name",
-				) or existing_contact_names[0]
-			if matched_contact:
-				cdoc = frappe.get_doc("Contact", matched_contact)
-				if mobile_no:
-					for p in (cdoc.phone_nos or []):
-						p.is_primary_mobile_no = 1 if p.phone == mobile_no else 0
-					if not any(p.phone == mobile_no for p in (cdoc.phone_nos or [])):
-						cdoc.append("phone_nos", {"phone": mobile_no, "is_primary_mobile_no": 1})
-				if email:
-					for e in (cdoc.email_ids or []):
-						e.is_primary = 1 if e.email_id == email else 0
-					if not any(e.email_id == email for e in (cdoc.email_ids or [])):
-						cdoc.append("email_ids", {"email_id": email, "is_primary": 1})
-				cdoc.is_primary_contact = 1
-				cdoc.save()
-			else:
-				_resolve_or_create_customer_contact(
-					cust.name,
-					{"contact_person": ledger_name, "party_name": ledger_name, "mobile": mobile_no, "email": email, "is_new_contact": 1},
+		if mobiles or emails:
+			try:
+				existing_contact_names = frappe.get_all(
+					"Dynamic Link",
+					filters={"link_doctype": "Customer", "link_name": cust.name, "parenttype": "Contact"},
+					pluck="parent",
 				)
+				matched_contact = None
+				if existing_contact_names:
+					matched_contact = frappe.db.get_value(
+						"Contact",
+						{"name": ["in", existing_contact_names], "is_primary_contact": 1},
+						"name",
+					) or existing_contact_names[0]
+				if matched_contact:
+					cdoc = frappe.get_doc("Contact", matched_contact)
+					if mobiles:
+						for p in (cdoc.phone_nos or []):
+							p.is_primary_mobile_no = 1 if p.phone == mobile_no else 0
+						existing_phones = {p.phone for p in (cdoc.phone_nos or [])}
+						for idx, m in enumerate(mobiles):
+							if m not in existing_phones:
+								cdoc.append("phone_nos", {"phone": m, "is_primary_mobile_no": 1 if idx == 0 else 0})
+					if emails:
+						for e in (cdoc.email_ids or []):
+							e.is_primary = 1 if (e.email_id or "").lower() == email.lower() else 0
+						existing_emails = {(e.email_id or "").lower() for e in (cdoc.email_ids or [])}
+						for idx, em in enumerate(emails):
+							if em.lower() not in existing_emails:
+								cdoc.append("email_ids", {"email_id": em, "is_primary": 1 if idx == 0 else 0})
+					cdoc.is_primary_contact = 1
+					cdoc.save()
+				else:
+					contact_name = _resolve_or_create_customer_contact(
+						cust.name,
+						{"contact_person": ledger_name, "party_name": ledger_name, "mobile": mobile_no, "email": email, "is_new_contact": 1},
+					)
+					if contact_name and (len(mobiles) > 1 or len(emails) > 1):
+						cdoc = frappe.get_doc("Contact", contact_name)
+						for m in mobiles[1:]:
+							cdoc.append("phone_nos", {"phone": m, "is_primary_mobile_no": 0})
+						for em in emails[1:]:
+							cdoc.append("email_ids", {"email_id": em, "is_primary": 0})
+						cdoc.save()
+			except Exception as e:
+				frappe.log_error(f"Contact sync skipped for {cust.name}: {e}", "Sync Customers Contact Warning")
 
 		results.append({"master_id": master_id, "customer": cust.name, "status": action, "addresses_synced": addr_count})
 

@@ -8,6 +8,7 @@ frappe.ui.form.on("Hbs Tally Renewal", {
 		render_activity_timeline(frm);
 		render_old_remarks_timeline(frm);
 		render_tickets_tab(frm);
+		render_previous_bills_section(frm);
 		frm.set_df_property("pi_number", "read_only", 1);
 		frm.set_df_property("quotation_date", "hidden", 1);
 		if (frm.doc.quotation_date !== frappe.datetime.get_today()) {
@@ -1920,6 +1921,7 @@ function open_billing_request_dialog(frm) {
 		callback(r) {
 			if (!r || !r.message) return;
 			const p = r.message;
+			const isFyLocked = Boolean(p.fy_existing_bill && !p.can_override_fy);
 			const INDIAN_STATES = p.state_options || "";
 			let selectedCustomerAddress = p.customer_address || "";
 			let selectedCustomerContact = "";
@@ -1978,10 +1980,95 @@ function open_billing_request_dialog(frm) {
 				d.set_value("grand_total", flt(amount + total_gst, 2));
 			};
 
+			let syncingBillingItem = false;
+			const syncBillingItemFromFilters = (d) => {
+				if (syncingBillingItem) return;
+				const filters = { is_active: 1 };
+				const ed = d.get_value("edition") || productEdition;
+				const dur = d.get_value("duration");
+				const pt = d.get_value("pricing_type");
+				if (ed) filters.edition = ed;
+				if (dur) filters.duration = dur;
+				if (pt) filters.pricing_type = pt;
+				frappe.call({
+					method: "frappe.client.get_list",
+					args: {
+						doctype: "Hbs Billing Item",
+						filters,
+						fields: ["name", "rate"],
+						order_by: "creation asc",
+						limit_page_length: 1,
+					},
+					callback(res) {
+						const row = res && res.message && res.message[0];
+						if (row) {
+							if (d.get_value("billing_item") !== row.name) {
+								d.set_value("billing_item", row.name);
+							}
+							if (flt(row.rate) > 0) {
+								d.set_value("rate", flt(row.rate));
+							}
+						} else if (d.get_value("billing_item")) {
+							d.set_value("billing_item", "");
+						}
+						recalcTotals(d);
+					},
+				});
+			};
+
+			const fmtDMY = (s) => {
+				const m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+				return m ? `${m[3]}-${m[2]}-${m[1]}` : String(s || "");
+			};
+			const prevBills = p.previous_bills || [];
+			const billByName = {};
+			prevBills.forEach((x) => { billByName[x.name] = x; });
+			const badge = (s) => s === "Submitted" ? "green" : (s === "Cancelled" ? "red" : "orange");
+			const renderBillDetailHtml = (x) => {
+				if (!x) return `<div class="text-muted" style="font-size:12px;">${__("Click an invoice number above to view bill details.")}</div>`;
+				return `
+					<div class="hbs-detail-grid">
+						<div><span>${__("Invoice")}</span><b><a href="/app/sales-invoice/${x.name}">${frappe.utils.escape_html(x.name)}</a></b></div>
+						<div><span>${__("Date")}</span><b>${frappe.utils.escape_html(fmtDMY(x.posting_date))}</b></div>
+						<div><span>${__("Status")}</span><span class="indicator-pill ${badge(x.status_label)}">${frappe.utils.escape_html(x.status_label)}</span></div>
+						<div><span>${__("Grand Total")}</span><b>${format_currency(x.grand_total || 0)}</b></div>
+						<div><span>${__("No of Users")}</span><b>${frappe.utils.escape_html(String(x.hbs_no_of_users ?? 0))}</b></div>
+						${x.hbs_executive_1 ? `<div><span>${__("Executive")}</span><b>${frappe.utils.escape_html(x.hbs_executive_1)}</b></div>` : ""}
+						<div class="hbs-detail-full"><span>${__("Billing Item")}</span><b>${frappe.utils.escape_html(x.hbs_billing_item || "-")}</b></div>
+						${x.customer_name ? `<div class="hbs-detail-full"><span>${__("Party")}</span><b>${frappe.utils.escape_html(x.customer_name)}</b></div>` : ""}
+					</div>`;
+			};
+			const buildPrevBillsHtml = () => {
+				if (!prevBills.length) return "";
+				const b = p.fy_existing_bill;
+				const banner = b
+					? (isFyLocked
+						? `<div class="hbs-bill-alert hbs-bill-alert-danger"><b>${__("Current FY Bill Already Passed:")}</b> <a href="/app/sales-invoice/${b.name}"><b>${frappe.utils.escape_html(b.name)}</b></a> (${frappe.utils.escape_html(fmtDMY(b.posting_date))}) — ${__("Save Draft Sales Invoice is disabled.")}</div>`
+						: `<div class="hbs-bill-alert hbs-bill-alert-warn"><b>${__("Existing FY Bill:")}</b> <a href="/app/sales-invoice/${b.name}"><b>${frappe.utils.escape_html(b.name)}</b></a> (${frappe.utils.escape_html(fmtDMY(b.posting_date))}) — ${__("Owner/Admin override active.")}</div>`)
+					: "";
+				const items = prevBills.map((x, idx) => `
+					<div class="hbs-inv-item ${idx === 0 ? "is-active" : ""}" data-inv="${frappe.utils.escape_html(x.name)}">
+						<span class="hbs-inv-link">${frappe.utils.escape_html(x.name)}</span>
+						<span class="hbs-inv-dot ${badge(x.status_label)}" title="${frappe.utils.escape_html(x.status_label)}"></span>
+					</div>`).join("");
+				return `
+					<div class="hbs-prev-bills-header">
+						<h4 class="modal-title">${__("Previous Bills")}</h4>
+						<span class="badge badge-light">${frappe.utils.escape_html(p.serial_no || "")}</span>
+					</div>
+					<div class="hbs-bill-history-box">
+						${banner}
+						<div class="hbs-inv-list">${items}</div>
+						<div class="hbs-inv-detail-card">${renderBillDetailHtml(prevBills[0])}</div>
+					</div>`;
+			};
+
 			const d = new frappe.ui.Dialog({
 				title: __("Create Billing Request"),
 				size: "large",
 				fields: [
+					...(prevBills.length ? [{ fieldtype: "HTML", fieldname: "prev_bills_html", options: buildPrevBillsHtml() }] : []),
+					{ fieldtype: "Section Break", label: __("Billing Details") },
 					{ fieldtype: "Date", fieldname: "billing_date", label: __("Billing Date"), default: p.billing_date, reqd: 1 },
 					{ fieldtype: "Data", fieldname: "serial_no", label: __("Serial No"), default: p.serial_no, reqd: 1 },
 					{ fieldtype: "Data", fieldname: "party_name", label: __("Party Name"), default: p.party_name, read_only: p.customer ? 1 : 0 },
@@ -2035,10 +2122,10 @@ function open_billing_request_dialog(frm) {
 							}
 						},
 					},
-					{ fieldtype: "Data", fieldname: "contact_person", label: __("Customer Name"), default: "", reqd: 1, read_only: 0 },
+					{ fieldtype: "Data", fieldname: "contact_person", label: __("Contact Person Name"), default: "", reqd: 1, read_only: 0 },
 					{ fieldtype: "Data", fieldname: "mobile", label: __("Mobile"), default: "", reqd: 1, read_only: 0 },
 					{ fieldtype: "Data", fieldname: "email", label: __("Email"), default: "", reqd: 1, read_only: 0 },
-					{ fieldtype: "Section Break" },
+					{ fieldtype: "Section Break", label: __("Address Details") },
 					{
 						fieldtype: "Select",
 						fieldname: "address_select",
@@ -2059,7 +2146,7 @@ function open_billing_request_dialog(frm) {
 						},
 					},
 					{ fieldtype: "Small Text", fieldname: "address", label: __("Address"), default: p.address },
-					{ fieldtype: "Section Break", label: __("Item & Pricing") },
+					{ fieldtype: "Section Break", label: __("Item Details") },
 					{
 						fieldtype: "Link",
 						fieldname: "item_name",
@@ -2070,6 +2157,32 @@ function open_billing_request_dialog(frm) {
 						reqd: 1,
 					},
 					{
+						fieldtype: "Select",
+						fieldname: "edition",
+						label: __("Gold / Silver / Auditor"),
+						options: "\nGold\nSilver\nAuditor",
+						default: productEdition || "",
+						onchange: () => syncBillingItemFromFilters(d),
+					},
+					{
+						fieldtype: "Select",
+						fieldname: "duration",
+						label: __("1 Year / 2 Year"),
+						options: "1 Year\n2 Year",
+						default: p.duration || "1 Year",
+						reqd: 1,
+						onchange: () => syncBillingItemFromFilters(d),
+					},
+					{
+						fieldtype: "Select",
+						fieldname: "pricing_type",
+						label: __("MRP / Non MRP"),
+						options: "MRP\nNon MRP",
+						default: p.pricing_type || "MRP",
+						reqd: 1,
+						onchange: () => syncBillingItemFromFilters(d),
+					},
+					{
 						fieldtype: "Link",
 						fieldname: "billing_item",
 						label: __("Billing Item"),
@@ -2077,27 +2190,33 @@ function open_billing_request_dialog(frm) {
 						reqd: 1,
 						get_query: () => {
 							const filters = { is_active: 1 };
-							const ed = productEdition || detectEdition(d.get_value("edition"));
+							const ed = d.get_value("edition") || productEdition;
+							const dur = d.get_value("duration");
+							const pt = d.get_value("pricing_type");
 							if (ed) filters.edition = ed;
+							if (dur) filters.duration = dur;
+							if (pt) filters.pricing_type = pt;
 							return { filters };
 						},
 						onchange: () => {
 							const bi = d.get_value("billing_item");
 							if (!bi) return;
-							frappe.db.get_value("Hbs Billing Item", bi, ["edition", "duration", "pricing_type", "rate"]).then((res) => {
+							frappe.db.get_value("Hbs Billing Item", bi, ["edition", "duration", "pricing_type", "rate"]).then(async (res) => {
 								const v = res && res.message;
 								if (!v) return;
-								if (v.edition) d.set_value("edition", v.edition);
-								if (v.duration) d.set_value("duration", v.duration);
-								if (v.pricing_type) d.set_value("pricing_type", v.pricing_type);
-								if (flt(v.rate) > 0) d.set_value("rate", flt(v.rate));
+								syncingBillingItem = true;
+								try {
+									if (v.edition && d.get_value("edition") !== v.edition) await d.set_value("edition", v.edition);
+									if (v.duration && d.get_value("duration") !== v.duration) await d.set_value("duration", v.duration);
+									if (v.pricing_type && d.get_value("pricing_type") !== v.pricing_type) await d.set_value("pricing_type", v.pricing_type);
+									if (flt(v.rate) > 0) await d.set_value("rate", flt(v.rate));
+								} finally {
+									syncingBillingItem = false;
+								}
 								recalcTotals(d);
 							});
 						},
 					},
-					{ fieldtype: "Select", fieldname: "edition", label: __("Gold / Silver / Auditor"), options: "\nGold\nSilver\nAuditor", default: productEdition || "" },
-					{ fieldtype: "Select", fieldname: "duration", label: __("1 Year / 2 Year"), options: "1 Year\n2 Year", default: p.duration || "1 Year", reqd: 1 },
-					{ fieldtype: "Select", fieldname: "pricing_type", label: __("MRP / Non MRP"), options: "MRP\nNon MRP", default: p.pricing_type || "MRP", reqd: 1 },
 					{ fieldtype: "Int", fieldname: "no_of_users", label: __("No of Users"), default: p.no_of_users },
 					{ fieldtype: "Column Break" },
 					{ fieldtype: "Float", fieldname: "qty", label: __("Qty"), default: p.qty || 1, reqd: 1, onchange: () => recalcTotals(d) },
@@ -2109,9 +2228,8 @@ function open_billing_request_dialog(frm) {
 					{ fieldtype: "Currency", fieldname: "igst_amount", label: __("IGST (18%)"), read_only: 1, depends_on: "eval:doc.gst_type === 'IGST'", default: p.igst_amount || 0 },
 					{ fieldtype: "Currency", fieldname: "gst_amount", label: __("Total GST (18%)"), read_only: 1, default: 0 },
 					{ fieldtype: "Currency", fieldname: "grand_total", label: __("Grand Total"), read_only: 1, default: 0 },
-					{ fieldtype: "Section Break" },
 					{ fieldtype: "Small Text", fieldname: "description", label: __("Description"), default: p.description || "" },
-					{ fieldtype: "Section Break", label: __("Executives & Commission") },
+					{ fieldtype: "Section Break", label: __("Executive Details & Commission") },
 					{ fieldtype: "Link", fieldname: "executive_1", label: __("Executive 1"), options: "User", default: p.executive_1 },
 					{ fieldtype: "Check", fieldname: "has_commission", label: __("Commission"), default: 0 },
 					{ fieldtype: "Column Break" },
@@ -2139,13 +2257,114 @@ function open_billing_request_dialog(frm) {
 									message: __("Draft Sales Invoice {0} created for approval", [`<a href='/app/sales-invoice/${inv}'><b>${inv}</b></a>`]),
 									indicator: "green",
 								});
+								frm.reload_doc();
 							}
 						},
 					});
 				},
 			});
+			d.$wrapper.addClass("hbs-billing-modal").find(".modal-body").prepend(`
+				<style>
+					.hbs-billing-modal.hbs-has-history .modal-dialog { max-width: 1240px; width: 95vw; }
+					.hbs-billing-modal.hbs-has-history .modal-content { display: flex; flex-direction: row; gap: 18px; align-items: stretch; background: transparent; border: none; box-shadow: none; }
+					.hbs-billing-modal.hbs-has-history .hbs-left-form-card { flex: 1 1 62%; min-width: 0; background: var(--card-bg, #fff); border: 1px solid var(--border-color); border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14); display: flex; flex-direction: column; max-height: 86vh; overflow: hidden; }
+					.hbs-billing-modal.hbs-has-history .hbs-left-form-card .modal-body { overflow-y: auto; flex: 1 1 auto; }
+					.hbs-billing-modal.hbs-has-history .hbs-prev-bills-side { flex: 0 0 38%; min-width: 320px; background: var(--card-bg, #fff); border: 1px solid var(--border-color); border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14); display: flex; flex-direction: column; max-height: 86vh; overflow: hidden; }
+					.hbs-billing-modal .hbs-prev-bills-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--border-color); background: var(--fg-color); }
+					.hbs-billing-modal .hbs-prev-bills-header .modal-title { font-size: 16px; font-weight: 600; margin: 0; }
+					.hbs-billing-modal .hbs-bill-history-box { padding: 14px 16px; overflow-y: auto; flex: 1 1 auto; }
+					@media (max-width: 992px) {
+						.hbs-billing-modal.hbs-has-history .modal-content { flex-direction: column; }
+						.hbs-billing-modal.hbs-has-history .hbs-left-form-card,
+						.hbs-billing-modal.hbs-has-history .hbs-prev-bills-side { flex: 1 1 auto; width: 100%; max-height: none; }
+					}
+					.hbs-billing-modal .form-section { background: var(--fg-color); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px 14px 6px; margin-bottom: 12px; }
+					.hbs-billing-modal .section-head { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); border-bottom: 1px solid var(--border-color); padding-bottom: 6px; margin-bottom: 10px; }
+					.hbs-billing-modal [data-fieldname="grand_total"] .control-value { font-size: 15px; font-weight: 700; color: var(--text-color); }
+					.hbs-billing-modal .hbs-inv-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; margin-bottom: 12px; }
+					.hbs-billing-modal .hbs-inv-item { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--fg-color); cursor: pointer; transition: border-color 0.12s, background 0.12s; }
+					.hbs-billing-modal .hbs-inv-item:hover,
+					.hbs-billing-modal .hbs-inv-item.is-active { border-color: var(--primary); background: var(--subtle-fg); }
+					.hbs-billing-modal .hbs-inv-link { font-weight: 600; font-size: 13px; color: var(--text-color); text-decoration: none; }
+					.hbs-billing-modal .hbs-inv-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+					.hbs-billing-modal .hbs-inv-dot.green { background: #10b981; }
+					.hbs-billing-modal .hbs-inv-dot.orange { background: #f59e0b; }
+					.hbs-billing-modal .hbs-inv-dot.red { background: #ef4444; }
+					.hbs-billing-modal .hbs-inv-detail-card { border: 1px solid var(--border-color); border-radius: 8px; padding: 12px; background: var(--subtle-fg); }
+					.hbs-billing-modal .hbs-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 12px; }
+					.hbs-billing-modal .hbs-detail-grid > div { display: flex; flex-direction: column; gap: 2px; }
+					.hbs-billing-modal .hbs-detail-grid > div > span { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+					.hbs-billing-modal .hbs-detail-full { grid-column: 1 / -1; }
+					.hbs-billing-modal .hbs-bill-alert { padding: 8px 10px; border-radius: 6px; font-size: 12px; margin-bottom: 10px; }
+					.hbs-billing-modal .hbs-bill-alert-danger { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+					.hbs-billing-modal .hbs-bill-alert-warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+				</style>
+			`);
 			d.show();
+			if (prevBills.length) {
+				d.$wrapper.addClass("hbs-has-history");
+				const $content = d.$wrapper.find(".modal-content");
+				const $side = d.$wrapper.find('[data-fieldname="prev_bills_html"]').closest(".frappe-control");
+				const $leftWrap = $('<div class="hbs-left-form-card"></div>');
+				$leftWrap.append($content.children(".modal-header, .modal-body, .modal-footer"));
+				$content.append($leftWrap);
+				if ($side.length) {
+					$side.addClass("hbs-prev-bills-side").appendTo($content);
+					$side.on("click", ".hbs-inv-item", function () {
+						const $el = $(this);
+						$side.find(".hbs-inv-item").removeClass("is-active");
+						$el.addClass("is-active");
+						$side.find(".hbs-inv-detail-card").html(renderBillDetailHtml(billByName[$el.attr("data-inv")]));
+					});
+				}
+			}
+			if (isFyLocked) {
+				d.get_primary_btn()
+					.prop("disabled", true)
+					.attr("title", __("A bill already exists for this Serial No in the current Financial Year"));
+			}
+			syncBillingItemFromFilters(d);
 			recalcTotals(d);
+		},
+	});
+}
+
+function render_previous_bills_section(frm) {
+	if (frm.is_new()) return;
+	const serial = (frm.doc.tss_tally_serial || frm.doc.tally_serial || "").trim();
+	if (!serial || !frm.dashboard || !frm.dashboard.wrapper) return;
+	frm.dashboard.wrapper.find(".hbs-prev-bills-wrap").remove();
+
+	frappe.call({
+		method: "hbs_crm.hbs_crm.billing_api.get_serial_billing_history",
+		type: "GET",
+		args: { serial_no: serial },
+		callback(r) {
+			const bills = (r && r.message && r.message.bills) || [];
+			if (!bills.length) return;
+			const badge = (s) => s === "Submitted" ? "green" : (s === "Cancelled" ? "red" : "orange");
+			const fmtDMY = (s) => {
+				const m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+				return m ? `${m[3]}-${m[2]}-${m[1]}` : String(s || "");
+			};
+			const rows = bills.map((b) => `
+				<tr>
+					<td><a href="/app/sales-invoice/${b.name}"><b>${frappe.utils.escape_html(b.name)}</b></a></td>
+					<td>${frappe.utils.escape_html(fmtDMY(b.posting_date))}</td>
+					<td>${frappe.utils.escape_html(b.hbs_billing_item || "-")}</td>
+					<td class="text-right">${format_currency(b.grand_total || 0)}</td>
+					<td><span class="indicator-pill ${badge(b.status_label)}">${frappe.utils.escape_html(b.status_label)}</span></td>
+				</tr>
+			`).join("");
+			const html = `
+				<div class="hbs-prev-bills-wrap" style="padding: 8px 15px 12px;">
+					<div style="font-weight:600; margin-bottom:6px;">${__("Previous Bills for Serial {0}", [frappe.utils.escape_html(serial)])}</div>
+					<table class="table table-bordered table-condensed" style="margin-bottom:0; font-size:12px;">
+						<thead><tr><th>${__("Invoice")}</th><th>${__("Date")}</th><th>${__("Billing Item")}</th><th class="text-right">${__("Grand Total")}</th><th>${__("Status")}</th></tr></thead>
+						<tbody>${rows}</tbody>
+					</table>
+				</div>`;
+			frm.dashboard.wrapper.append(html);
 		},
 	});
 }
