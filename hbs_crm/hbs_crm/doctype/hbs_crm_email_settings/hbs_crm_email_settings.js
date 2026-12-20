@@ -3,6 +3,11 @@
 
 frappe.ui.form.on("Hbs CRM Email Settings", {
 	refresh(frm) {
+		const $sp = frm.fields_dict.support_password && frm.fields_dict.support_password.$wrapper;
+		if ($sp) {
+			$sp.find(".toggle-password, .btn-toggle-password").remove();
+			$sp.find("input").attr("type", "password");
+		}
 		frm.add_custom_button(__("Test Connection"), function () {
 			frm.call({
 				method: "test_smtp_connection",

@@ -15,31 +15,36 @@ class HbsCRMEmailSettings(Document):
 	def on_update(self):
 		if self.smtp_server and self.email_id:
 			self.sync_frappe_email_account()
+		sup_email = (getattr(self, "support_email_id", None) or "").strip()
+		if self.smtp_server and sup_email and sup_email.lower() != (self.email_id or "").strip().lower():
+			self._upsert_email_account("HBS Support Email Account", sup_email, "support_password", is_default=False)
 
-	def sync_frappe_email_account(self):
-		"""Sync settings to a standard Frappe Email Account to enable seamless email queuing."""
-		account_name = "HBS CRM Email Account"
-
-		if frappe.db.exists("Email Account", account_name):
-			email_account = frappe.get_doc("Email Account", account_name)
+	def _upsert_email_account(self, account_name, email_id, password_field, is_default=False):
+		existing = account_name if frappe.db.exists("Email Account", account_name) else frappe.db.get_value("Email Account", {"email_id": email_id}, "name")
+		if existing:
+			email_account = frappe.get_doc("Email Account", existing)
 		else:
 			email_account = frappe.new_doc("Email Account")
 			email_account.email_account_name = account_name
 
-		email_account.email_id = self.email_id
+		email_account.email_id = email_id
 		email_account.smtp_server = self.smtp_server
 		email_account.smtp_port = self.smtp_port or 587
 		email_account.use_tls = 1 if self.use_tls else 0
 		email_account.use_ssl = 1 if self.use_ssl else 0
 		email_account.enable_outgoing = 1
-		email_account.default_outgoing = 1
+		email_account.default_outgoing = 1 if is_default else 0
 
-		raw_password = self.get_password("password")
+		raw_password = self.get_password(password_field)
 		if raw_password:
 			email_account.password = raw_password
 
 		email_account.flags.ignore_permissions = True
 		email_account.save()
+
+	def sync_frappe_email_account(self):
+		"""Sync settings to a standard Frappe Email Account to enable seamless email queuing."""
+		self._upsert_email_account("HBS CRM Email Account", self.email_id, "password", is_default=True)
 
 	@frappe.whitelist()
 	def test_smtp_connection(self):

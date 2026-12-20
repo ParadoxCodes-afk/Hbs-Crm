@@ -1090,7 +1090,31 @@ def sync_customers(data=None, **kwargs):
 	if not isinstance(data, list):
 		frappe.throw(_("Invalid payload: expected a list under 'data'."), frappe.ValidationError)
 
+	if len(data) > 100:
+		chunk_size = 200
+		jobs = 0
+		for i in range(0, len(data), chunk_size):
+			frappe.enqueue(
+				"hbs_crm.hbs_crm.billing_api._process_sync_customers",
+				queue="long",
+				timeout=1800,
+				data=data[i : i + chunk_size],
+				now=False,
+			)
+			jobs += 1
+		return {"success": True, "queued": True, "total": len(data), "jobs": jobs}
+
+	return _process_sync_customers(data)
+
+
+def _process_sync_customers(data):
 	cust_group, territory = _get_customer_defaults()
+	cust_by_master, cust_by_name = {}, {}
+	for c in frappe.get_all("Customer", fields=["name", "customer_name", "hbs_master_id"]):
+		if c.hbs_master_id:
+			cust_by_master[cstr(c.hbs_master_id).strip()] = c.name
+		if c.customer_name:
+			cust_by_name[cstr(c.customer_name).strip().lower()] = c.name
 
 	created, updated, skipped = 0, 0, 0
 	results = []
@@ -1115,121 +1139,130 @@ def sync_customers(data=None, **kwargs):
 		primary_state = cstr(row.get("state") or "").strip() or state_from_gstin(gstin)
 		pincode = cstr(row.get("pincode") or "").strip()
 
-		existing_cust = frappe.db.get_value("Customer", {"hbs_master_id": master_id}, "name")
-		if not existing_cust:
-			existing_cust = frappe.db.get_value("Customer", {"customer_name": ledger_name}, "name")
+		existing_cust = cust_by_master.get(master_id) or cust_by_name.get(ledger_name.lower())
 
-		if existing_cust:
-			cust = frappe.get_doc("Customer", existing_cust)
-			cust.customer_name = ledger_name
-			cust.hbs_master_id = master_id
-			if gstin:
-				cust.tax_id = gstin
-			if mobile_no:
-				cust.mobile_no = mobile_no
-			if email:
-				cust.email_id = email
-			cust.save()
-			action = "updated"
-			updated += 1
-		else:
-			cust = frappe.get_doc({
-				"doctype": "Customer",
-				"customer_name": ledger_name,
-				"customer_type": "Company",
-				"customer_group": cust_group,
-				"territory": territory,
-				"hbs_master_id": master_id,
-				"tax_id": gstin or None,
-				"mobile_no": mobile_no or None,
-				"email_id": email or None,
-			})
-			cust.insert(ignore_permissions=True)
-			action = "created"
-			created += 1
+		try:
+			frappe.db.savepoint("sync_cust")
+			if existing_cust:
+				cust = frappe.get_doc("Customer", existing_cust)
+				cust.customer_name = ledger_name
+				cust.hbs_master_id = master_id
+				if gstin:
+					cust.tax_id = gstin
+				if mobile_no:
+					cust.mobile_no = mobile_no
+				if email:
+					cust.email_id = email
+				cust.save()
+				action = "updated"
+				updated += 1
+			else:
+				cust = frappe.get_doc({
+					"doctype": "Customer",
+					"customer_name": ledger_name,
+					"customer_type": "Company",
+					"customer_group": cust_group,
+					"territory": territory,
+					"hbs_master_id": master_id,
+					"tax_id": gstin or None,
+					"mobile_no": mobile_no or None,
+					"email_id": email or None,
+				})
+				cust.insert(ignore_permissions=True)
+				cust_by_master[master_id] = cust.name
+				cust_by_name[ledger_name.lower()] = cust.name
+				action = "created"
+				created += 1
 
-		addr_count = 0
-		if primary_addr or pincode:
-			_upsert_linked_address(
-				customer_name=cust.name,
-				title=f"{ledger_name} - Primary",
-				addr_text=primary_addr,
-				state=primary_state,
-				country="India",
-				pincode=pincode,
-				gstin=gstin,
-				is_primary=True,
-			)
-			addr_count += 1
-
-		for ma in row.get("multi_address") or []:
-			if not isinstance(ma, dict):
-				continue
-			ma_name = cstr(ma.get("address_name") or "").strip()
-			ma_addr = _raw_address_from_dict(ma)
-			ma_gstin = cstr(ma.get("gstin") or "").strip().upper()
-			ma_state = cstr(ma.get("state") or "").strip() or state_from_gstin(ma_gstin)
-			if not (ma_name and (ma_addr or ma_state)):
-				continue
-			_upsert_linked_address(
-				customer_name=cust.name,
-				title=ma_name,
-				addr_text=ma_addr,
-				state=ma_state,
-				country=cstr(ma.get("country") or "India").strip(),
-				pincode=cstr(ma.get("pincode") or "").strip(),
-				gstin=ma_gstin,
-				is_primary=False,
-			)
-			addr_count += 1
-
-		if mobiles or emails:
-			try:
-				existing_contact_names = frappe.get_all(
-					"Dynamic Link",
-					filters={"link_doctype": "Customer", "link_name": cust.name, "parenttype": "Contact"},
-					pluck="parent",
+			addr_count = 0
+			if primary_addr or pincode:
+				_upsert_linked_address(
+					customer_name=cust.name,
+					title=f"{ledger_name} - Primary",
+					addr_text=primary_addr,
+					state=primary_state,
+					country="India",
+					pincode=pincode,
+					gstin=gstin,
+					is_primary=True,
 				)
-				matched_contact = None
-				if existing_contact_names:
-					matched_contact = frappe.db.get_value(
-						"Contact",
-						{"name": ["in", existing_contact_names], "is_primary_contact": 1},
-						"name",
-					) or existing_contact_names[0]
-				if matched_contact:
-					cdoc = frappe.get_doc("Contact", matched_contact)
-					if mobiles:
-						for p in (cdoc.phone_nos or []):
-							p.is_primary_mobile_no = 1 if p.phone == mobile_no else 0
-						existing_phones = {p.phone for p in (cdoc.phone_nos or [])}
-						for idx, m in enumerate(mobiles):
-							if m not in existing_phones:
-								cdoc.append("phone_nos", {"phone": m, "is_primary_mobile_no": 1 if idx == 0 else 0})
-					if emails:
-						for e in (cdoc.email_ids or []):
-							e.is_primary = 1 if (e.email_id or "").lower() == email.lower() else 0
-						existing_emails = {(e.email_id or "").lower() for e in (cdoc.email_ids or [])}
-						for idx, em in enumerate(emails):
-							if em.lower() not in existing_emails:
-								cdoc.append("email_ids", {"email_id": em, "is_primary": 1 if idx == 0 else 0})
-					cdoc.is_primary_contact = 1
-					cdoc.save()
-				else:
-					contact_name = _resolve_or_create_customer_contact(
-						cust.name,
-						{"contact_person": ledger_name, "party_name": ledger_name, "mobile": mobile_no, "email": email, "is_new_contact": 1},
-					)
-					if contact_name and (len(mobiles) > 1 or len(emails) > 1):
-						cdoc = frappe.get_doc("Contact", contact_name)
-						for m in mobiles[1:]:
-							cdoc.append("phone_nos", {"phone": m, "is_primary_mobile_no": 0})
-						for em in emails[1:]:
-							cdoc.append("email_ids", {"email_id": em, "is_primary": 0})
-						cdoc.save()
-			except Exception as e:
-				frappe.log_error(f"Contact sync skipped for {cust.name}: {e}", "Sync Customers Contact Warning")
+				addr_count += 1
 
-		results.append({"master_id": master_id, "customer": cust.name, "status": action, "addresses_synced": addr_count})
+			for ma in row.get("multi_address") or []:
+				if not isinstance(ma, dict):
+					continue
+				ma_name = cstr(ma.get("address_name") or "").strip()
+				ma_addr = _raw_address_from_dict(ma)
+				ma_gstin = cstr(ma.get("gstin") or "").strip().upper()
+				ma_state = cstr(ma.get("state") or "").strip() or state_from_gstin(ma_gstin)
+				if not (ma_name and (ma_addr or ma_state)):
+					continue
+				_upsert_linked_address(
+					customer_name=cust.name,
+					title=ma_name,
+					addr_text=ma_addr,
+					state=ma_state,
+					country=cstr(ma.get("country") or "India").strip(),
+					pincode=cstr(ma.get("pincode") or "").strip(),
+					gstin=ma_gstin,
+					is_primary=False,
+				)
+				addr_count += 1
+
+			if mobiles or emails:
+				try:
+					existing_contact_names = frappe.get_all(
+						"Dynamic Link",
+						filters={"link_doctype": "Customer", "link_name": cust.name, "parenttype": "Contact"},
+						pluck="parent",
+					)
+					matched_contact = None
+					if existing_contact_names:
+						matched_contact = frappe.db.get_value(
+							"Contact",
+							{"name": ["in", existing_contact_names], "is_primary_contact": 1},
+							"name",
+						) or existing_contact_names[0]
+					if matched_contact:
+						cdoc = frappe.get_doc("Contact", matched_contact)
+						if mobiles:
+							for p in (cdoc.phone_nos or []):
+								p.is_primary_mobile_no = 1 if p.phone == mobile_no else 0
+							existing_phones = {p.phone for p in (cdoc.phone_nos or [])}
+							for idx, m in enumerate(mobiles):
+								if m not in existing_phones:
+									cdoc.append("phone_nos", {"phone": m, "is_primary_mobile_no": 1 if idx == 0 else 0})
+						if emails:
+							for e in (cdoc.email_ids or []):
+								e.is_primary = 1 if (e.email_id or "").lower() == email.lower() else 0
+							existing_emails = {(e.email_id or "").lower() for e in (cdoc.email_ids or [])}
+							for idx, em in enumerate(emails):
+								if em.lower() not in existing_emails:
+									cdoc.append("email_ids", {"email_id": em, "is_primary": 1 if idx == 0 else 0})
+						cdoc.is_primary_contact = 1
+						cdoc.save()
+					else:
+						contact_name = _resolve_or_create_customer_contact(
+							cust.name,
+							{"contact_person": ledger_name, "party_name": ledger_name, "mobile": mobile_no, "email": email, "is_new_contact": 1},
+						)
+						if contact_name and (len(mobiles) > 1 or len(emails) > 1):
+							cdoc = frappe.get_doc("Contact", contact_name)
+							for m in mobiles[1:]:
+								cdoc.append("phone_nos", {"phone": m, "is_primary_mobile_no": 0})
+							for em in emails[1:]:
+								cdoc.append("email_ids", {"email_id": em, "is_primary": 0})
+							cdoc.save()
+				except Exception as e:
+					frappe.log_error(f"Contact sync skipped for {cust.name}: {e}", "Sync Customers Contact Warning")
+
+			results.append({"master_id": master_id, "customer": cust.name, "status": action, "addresses_synced": addr_count})
+			if (created + updated) % 20 == 0:
+				frappe.db.commit()
+		except Exception as e:
+			frappe.db.rollback(save_point="sync_cust")
+			skipped += 1
+			frappe.log_error(f"sync_customers failed for {master_id} ({ledger_name}): {e}", "Sync Customers Row Error")
+			results.append({"master_id": master_id, "status": "skipped", "reason": cstr(e)[:200]})
 
 	return {"success": True, "created": created, "updated": updated, "skipped": skipped, "results": results}

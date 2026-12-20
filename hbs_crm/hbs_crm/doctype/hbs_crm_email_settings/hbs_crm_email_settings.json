@@ -17,6 +17,11 @@
   "column_break_smtp",
   "email_id",
   "password",
+  "support_email_section",
+  "support_sender_name",
+  "column_break_support",
+  "support_email_id",
+  "support_password",
   "email_template_section",
   "email_subject",
   "email_body",
@@ -100,6 +105,32 @@
    "fieldname": "password",
    "fieldtype": "Password",
    "label": "Password / App Password"
+  },
+  {
+   "fieldname": "support_email_section",
+   "fieldtype": "Section Break",
+   "label": "Support Email Settings"
+  },
+  {
+   "default": "HBS Support Team",
+   "fieldname": "support_sender_name",
+   "fieldtype": "Data",
+   "label": "Support Display Name"
+  },
+  {
+   "fieldname": "column_break_support",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "support_email_id",
+   "fieldtype": "Data",
+   "label": "Support Email ID",
+   "options": "Email"
+  },
+  {
+   "fieldname": "support_password",
+   "fieldtype": "Password",
+   "label": "Support App Password"
   },
   {
    "fieldname": "email_template_section",
