@@ -1,0 +1,134 @@
+{
+ "actions": [],
+ "autoname": "format:SYNC-LOG-{YYYY}-{MM}-{#####}",
+ "creation": "2026-12-21 17:20:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "run_type",
+  "status",
+  "started_at",
+  "completed_at",
+  "column_break_meta",
+  "window_start",
+  "window_end",
+  "total_candidates",
+  "success_count",
+  "failed_count",
+  "fields_updated",
+  "section_summary",
+  "summary_log"
+ ],
+ "fields": [
+  {
+   "fieldname": "run_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Run Type",
+   "options": "9 AM Priority\n9 PM Remaining",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "default": "Running",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Running\nCompleted\nPartial\nFailed\nSkipped",
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Started At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_meta",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "window_start",
+   "fieldtype": "Date",
+   "label": "Priority Window Start",
+   "read_only": 1
+  },
+  {
+   "fieldname": "window_end",
+   "fieldtype": "Date",
+   "label": "Priority Window End",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "total_candidates",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Total Candidates",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "success_count",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Synced",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "failed_count",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Failed",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "fields_updated",
+   "fieldtype": "Int",
+   "label": "Fields Updated",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_summary",
+   "fieldtype": "Section Break",
+   "label": "Run Summary / Errors"
+  },
+  {
+   "fieldname": "summary_log",
+   "fieldtype": "Long Text",
+   "label": "Summary Log",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-21 17:20:00.000000",
+ "modified_by": "Administrator",
+ "module": "Hbs Crm",
+ "name": "Hbs Portal Sync Log",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

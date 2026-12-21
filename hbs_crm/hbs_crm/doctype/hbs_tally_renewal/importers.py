@@ -1022,17 +1022,35 @@ def sync_customers_from_excel(file_url: str):
 		return str(val).strip()
 
 	updated, renewal_not_found, customer_not_found, skipped = 0, 0, 0, 0
-	for row in rows:
+	rows_report = []
+	for idx, row in enumerate(rows, start=2):
 		serial = _clean_cell(row[serial_idx] if serial_idx < len(row) else "")
 		cust_raw = _clean_cell(row[cust_idx] if cust_idx is not None and cust_idx < len(row) else "")
 		master_raw = _clean_cell(row[master_idx] if master_idx is not None and master_idx < len(row) else "")
-		if not serial or (not cust_raw and not master_raw):
+		input_cust = cust_raw or master_raw
+		if not serial or not input_cust:
 			skipped += 1
+			rows_report.append({
+				"row": idx,
+				"serial": serial or "-",
+				"renewal": "-",
+				"customer": input_cust or "-",
+				"status": "Skipped",
+				"reason": "Missing Serial No or Customer/Master ID",
+			})
 			continue
 
 		renewal_name = serial_to_renewal.get(serial)
 		if not renewal_name:
 			renewal_not_found += 1
+			rows_report.append({
+				"row": idx,
+				"serial": serial,
+				"renewal": "-",
+				"customer": input_cust,
+				"status": "Renewal Not Found",
+				"reason": "No Hbs Tally Renewal matches this Serial No",
+			})
 			continue
 
 		cust_name = (
@@ -1042,14 +1060,31 @@ def sync_customers_from_excel(file_url: str):
 		)
 		if not cust_name:
 			customer_not_found += 1
+			rows_report.append({
+				"row": idx,
+				"serial": serial,
+				"renewal": renewal_name,
+				"customer": input_cust,
+				"status": "Customer Not Found",
+				"reason": "No matching Customer found",
+			})
 			continue
 
 		frappe.db.set_value("Hbs Tally Renewal", renewal_name, "customer", cust_name, update_modified=False)
 		updated += 1
+		rows_report.append({
+			"row": idx,
+			"serial": serial,
+			"renewal": renewal_name,
+			"customer": cust_name,
+			"status": "Assigned",
+			"reason": "Customer assigned successfully",
+		})
 
 	return {
 		"updated": updated,
 		"renewal_not_found": renewal_not_found,
 		"customer_not_found": customer_not_found,
 		"skipped": skipped,
+		"rows_report": rows_report,
 	}

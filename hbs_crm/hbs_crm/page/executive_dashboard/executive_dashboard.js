@@ -1117,10 +1117,11 @@ class HbsExecutiveDashboard {
 									</td>
 									<td class="text-center text-muted font-weight-bold">${me.formatTime(s.first_time)}</td>
 									<td class="text-center text-muted font-weight-bold">${me.formatTime(s.last_time)}</td>
-									<td class="text-center">
+									<td class="text-center" style="white-space:nowrap;">
 										<button class="ed-btn ed-btn-outline ed-btn-xs ed-btn-view-sheet" data-user="${frappe.utils.escape_html(s.user)}" data-name="${frappe.utils.escape_html(s.user_name || s.user)}">
 											<i class="fa fa-eye"></i> ${__('View Log')}
 										</button>
+										<button type="button" class="ed-btn ed-btn-outline ed-btn-xs ed-btn-send-msg ml-1" data-user="${frappe.utils.escape_html(s.user)}" title="${__('Send Instruction')}">📢</button>
 									</td>
 								</tr>
 							`).join('')}
@@ -1159,6 +1160,15 @@ class HbsExecutiveDashboard {
 		container.find('#ed-act-btn-refresh').on('click', () => {
 			me.activityState.data = null;
 			me.renderActivityTable(container);
+		});
+
+		// Send Instruction directly from Scorecard row
+		container.find('.ed-btn-send-msg').on('click', function(e) {
+			e.stopPropagation();
+			const targetUser = $(this).attr('data-user');
+			if (frappe.hbs_owner_message && frappe.hbs_owner_message.open) {
+				frappe.hbs_owner_message.open({ recipients: targetUser ? [targetUser] : [] });
+			}
 		});
 
 		// Open Executive Day Sheet on row or button click
@@ -1451,9 +1461,14 @@ class HbsExecutiveDashboard {
 												<span class="ed-vert-pill ${vertPill}"><i class="fa ${vertIcon}"></i> ${vertLabel}</span>
 												<span class="ed-act-badge ${actBadgeCls}"><i class="fa ${actIcon}"></i> ${frappe.utils.escape_html(r.activity_type)}</span>
 											</div>
-											${r.follow_up_date ? `
-												<span class="ed-fup-date"><i class="fa fa-calendar-check-o text-muted"></i> Next: <b>${me.formatDate(r.follow_up_date)}</b></span>
-											` : ''}
+											<div style="display:flex; align-items:center; gap:6px;">
+												${r.follow_up_date ? `
+													<span class="ed-fup-date"><i class="fa fa-calendar-check-o text-muted"></i> Next: <b>${me.formatDate(r.follow_up_date)}</b></span>
+												` : ''}
+												${r.reference_doctype && r.reference_name ? `
+													<button type="button" class="ed-btn ed-btn-outline ed-btn-xs ed-feed-send-msg" data-doctype="${frappe.utils.escape_html(r.reference_doctype)}" data-name="${frappe.utils.escape_html(r.reference_name)}" data-label="${frappe.utils.escape_html(r.party_name || r.reference_name)}" data-user="${frappe.utils.escape_html(user)}" title="${__('Send Instruction')}">📢</button>
+												` : ''}
+											</div>
 										</div>
 
 										<div class="ed-feed-party-row">
@@ -1502,6 +1517,18 @@ class HbsExecutiveDashboard {
 						sheetState.search = $(this).val();
 						renderSheetContent();
 						modalHtml.find('#ed-sheet-search-input').focus();
+					});
+
+					modalHtml.find('.ed-feed-send-msg').on('click', function() {
+						const $b = $(this);
+						if (frappe.hbs_owner_message && frappe.hbs_owner_message.open) {
+							frappe.hbs_owner_message.open({
+								reference_doctype: $b.attr('data-doctype'),
+								reference_name: $b.attr('data-name'),
+								display_label: $b.attr('data-label'),
+								recipients: $b.attr('data-user') ? [$b.attr('data-user')] : [],
+							});
+						}
 					});
 
 					modalHtml.find('#ed-sheet-search-clear').on('click', () => {
@@ -1729,25 +1756,33 @@ class HbsExecutiveDashboard {
 			return `<td>${frappe.utils.escape_html(valStr)}</td>`;
 		};
 
+		const hasMsgAction = ['Hbs Crm Lead', 'Hbs Tally Renewal', 'support_ticket', 'Hbs Outstanding'].includes(doctype);
 		let tableHtml = `
 			<table class="ed-table ed-modal-table">
 				<thead><tr>
 					${cols.map(c => `<th>${c}</th>`).join('')}
+					${hasMsgAction ? `<th style="width:44px;"></th>` : ''}
 				</tr></thead>
 				<tbody>
 		`;
 
 		if (!rows.length) {
-			tableHtml += `<tr><td colspan="${cols.length}" class="text-center py-5 text-muted"><i class="fa fa-info-circle fa-2x mb-2" style="display:block; color:#94a3b8;"></i>${__('No matching records found for this criteria.')}</td></tr>`;
+			tableHtml += `<tr><td colspan="${cols.length + (hasMsgAction ? 1 : 0)}" class="text-center py-5 text-muted"><i class="fa fa-info-circle fa-2x mb-2" style="display:block; color:#94a3b8;"></i>${__('No matching records found for this criteria.')}</td></tr>`;
 		} else {
 			rows.forEach(r => {
 				tableHtml += '<tr>';
 				Object.entries(r).forEach(([k, val], idx) => {
 					tableHtml += renderCell(k, val, r, idx);
 				});
+				if (hasMsgAction) {
+					const recId = r.name || r.id || '';
+					const recLabel = (doctype === 'Hbs Tally Renewal' ? r.tally_serial : '') || recId;
+					const recExec = r.executive_1 || r.crm_ex_1 || r.crm_executive || r.calling_executive || r.executive || (this.selectedExecutive && this.selectedExecutive !== 'ALL' ? this.selectedExecutive : '');
+					tableHtml += `<td class="text-center">${recId ? `<button type="button" class="ed-btn ed-btn-outline ed-btn-xs ed-modal-send-msg" data-doctype="${frappe.utils.escape_html(doctype)}" data-name="${frappe.utils.escape_html(recId)}" data-label="${frappe.utils.escape_html(recLabel)}" data-user="${frappe.utils.escape_html(recExec)}" title="${__('Send Instruction')}">📢</button>` : ''}</td>`;
+				}
 				tableHtml += '</tr>';
 			});
-			tableHtml += `<tr class="ed-no-match-row" style="display:none;"><td colspan="${cols.length}" class="text-center py-4 text-muted"><i class="fa fa-search text-muted mr-1"></i> ${__('No records match your search filter.')}</td></tr>`;
+			tableHtml += `<tr class="ed-no-match-row" style="display:none;"><td colspan="${cols.length + (hasMsgAction ? 1 : 0)}" class="text-center py-4 text-muted"><i class="fa fa-search text-muted mr-1"></i> ${__('No records match your search filter.')}</td></tr>`;
 		}
 		tableHtml += `</tbody></table>`;
 
@@ -1814,6 +1849,18 @@ class HbsExecutiveDashboard {
 		`);
 
 		$('body').append(modal);
+
+		modal.find('.ed-modal-send-msg').on('click', function() {
+			const $b = $(this);
+			if (frappe.hbs_owner_message && frappe.hbs_owner_message.open) {
+				frappe.hbs_owner_message.open({
+					reference_doctype: $b.attr('data-doctype'),
+					reference_name: $b.attr('data-name'),
+					display_label: $b.attr('data-label'),
+					recipients: $b.attr('data-user') ? [$b.attr('data-user')] : [],
+				});
+			}
+		});
 
 		// Event: Close Handlers
 		const closeModal = () => {

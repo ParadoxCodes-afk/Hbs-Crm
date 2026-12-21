@@ -2308,19 +2308,119 @@ function open_sync_customer_dialog(listview) {
 				callback(r) {
 					if (!r || !r.message) return;
 					d.hide();
-					const m = r.message;
-					frappe.msgprint({
-						title: __("Sync Customer Complete"),
-						indicator: "green",
-						message: __(
-							"Updated: <b>{0}</b><br>Renewal Not Found: <b>{1}</b><br>Customer Not Found: <b>{2}</b><br>Skipped: <b>{3}</b>",
-							[m.updated, m.renewal_not_found, m.customer_not_found, m.skipped]
-						),
-					});
-					listview.refresh();
+					show_sync_customer_report(r.message, listview);
 				},
 			});
 		},
 	});
 	d.show();
+}
+
+function show_sync_customer_report(data, listview) {
+	const updated = data.updated || 0;
+	const renewal_not_found = data.renewal_not_found || 0;
+	const customer_not_found = data.customer_not_found || 0;
+	const skipped = data.skipped || 0;
+	const rows = data.rows_report || [];
+	const failedCount = renewal_not_found + customer_not_found + skipped;
+	const esc = (v) => frappe.utils.escape_html(String(v == null ? "-" : v));
+
+	const renderRows = (filterKey) => {
+		const filtered = rows.filter((r) => {
+			if (filterKey === "assigned") return r.status === "Assigned";
+			if (filterKey === "failed") return r.status !== "Assigned";
+			return true;
+		});
+		if (!filtered.length) {
+			return `<tr><td colspan="6" class="text-center text-muted" style="padding:18px;">${__("No rows in this filter.")}</td></tr>`;
+		}
+		return filtered.map((r) => {
+			const ok = r.status === "Assigned";
+			const badgeColor = ok ? "#15803d" : "#b91c1c";
+			const badgeBg = ok ? "#dcfce7" : "#fee2e2";
+			return `
+				<tr>
+					<td style="text-align:center; color:#4b5563; font-weight:600;">${esc(r.row)}</td>
+					<td style="font-family:monospace; font-weight:600;">${esc(r.serial)}</td>
+					<td>${r.renewal && r.renewal !== "-" ? `<a href="/desk/hbs-tally-renewal/${encodeURIComponent(r.renewal)}" target="_blank">${esc(r.renewal)}</a>` : "-"}</td>
+					<td style="font-weight:500;">${esc(r.customer)}</td>
+					<td><span style="display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; color:${badgeColor}; background:${badgeBg};">${esc(r.status)}</span></td>
+					<td style="color:${ok ? "#374151" : "#b91c1c"};">${esc(r.reason)}</td>
+				</tr>`;
+		}).join("");
+	};
+
+	const html = `
+		<div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; margin-bottom:14px;">
+			<div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:10px 12px;">
+				<div style="font-size:11px; color:#166534; font-weight:600;">Assigned</div>
+				<div style="font-size:20px; font-weight:700; color:#15803d;">${updated}</div>
+			</div>
+			<div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:10px 12px;">
+				<div style="font-size:11px; color:#991b1b; font-weight:600;">Renewal Not Found</div>
+				<div style="font-size:20px; font-weight:700; color:#b91c1c;">${renewal_not_found}</div>
+			</div>
+			<div style="background:#fff7ed; border:1px solid #fed7aa; border-radius:8px; padding:10px 12px;">
+				<div style="font-size:11px; color:#9a3412; font-weight:600;">Customer Not Found</div>
+				<div style="font-size:20px; font-weight:700; color:#c2410c;">${customer_not_found}</div>
+			</div>
+			<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px;">
+				<div style="font-size:11px; color:#475569; font-weight:600;">Skipped</div>
+				<div style="font-size:20px; font-weight:700; color:#334155;">${skipped}</div>
+			</div>
+		</div>
+		<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px; flex-wrap:wrap;">
+			<div class="btn-group btn-group-xs" role="group">
+				<button type="button" class="btn btn-default btn-primary btn-sync-filter" data-filter="all">All (${rows.length})</button>
+				<button type="button" class="btn btn-default btn-sync-filter" data-filter="assigned">Assigned (${updated})</button>
+				<button type="button" class="btn btn-default btn-sync-filter" data-filter="failed">Failed / Skipped (${failedCount})</button>
+			</div>
+			<button type="button" class="btn btn-xs btn-default btn-download-sync-report" style="font-weight:600;">
+				📥 Download Report (CSV)
+			</button>
+		</div>
+		<div style="max-height:360px; overflow-y:auto; border:1px solid #e5e7eb; border-radius:6px;">
+			<table class="table table-bordered table-sm" style="margin:0; font-size:12px; width:100%;">
+				<thead style="position:sticky; top:0; background:#f9fafb; z-index:1;">
+					<tr style="color:#374151;">
+						<th style="width:65px; text-align:center;">Row</th>
+						<th style="width:130px;">Serial No</th>
+						<th style="width:100px;">Renewal ID</th>
+						<th>Customer</th>
+						<th style="width:140px;">Status</th>
+						<th>Reason</th>
+					</tr>
+				</thead>
+				<tbody class="sync-cust-report-tbody">${renderRows("all")}</tbody>
+			</table>
+		</div>`;
+
+	const rd = new frappe.ui.Dialog({
+		title: __("Sync Customer Report"),
+		size: "large",
+		fields: [{ fieldtype: "HTML", fieldname: "report_html", options: html }],
+		primary_action_label: __("Done"),
+		primary_action() {
+			rd.hide();
+			if (listview) listview.refresh();
+		},
+	});
+	rd.show();
+
+	const $w = rd.$wrapper;
+	$w.find(".btn-sync-filter").on("click", function () {
+		$w.find(".btn-sync-filter").removeClass("btn-primary");
+		$(this).addClass("btn-primary");
+		$w.find(".sync-cust-report-tbody").html(renderRows($(this).attr("data-filter")));
+	});
+	$w.find(".btn-download-sync-report").on("click", () => {
+		const csvCell = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+		const lines = [["Row", "Serial No", "Renewal ID", "Customer", "Status", "Reason"].map(csvCell).join(",")];
+		rows.forEach((r) => lines.push([r.row, r.serial, r.renewal, r.customer, r.status, r.reason].map(csvCell).join(",")));
+		const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+		const a = document.createElement("a");
+		a.href = URL.createObjectURL(blob);
+		a.download = `sync_customer_report_${frappe.datetime.now_date()}.csv`;
+		a.click();
+	});
 }

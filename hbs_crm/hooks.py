@@ -36,7 +36,7 @@ add_to_apps_screen = [
 
 # include js, css files in header of desk.html
 # app_include_css = "/assets/hbs_crm/css/hbs_crm.css"
-# app_include_js = "/assets/hbs_crm/js/page_tracker.js"
+app_include_js = "owner_message.bundle.js"
 
 # include js, css files in header of web template
 # web_include_css = "/assets/hbs_crm/css/hbs_crm.css"
@@ -171,6 +171,12 @@ scheduler_events = {
 	"cron": {
 		"0 0 * * *": [
 			"hbs_crm.hbs_crm.doctype.hbs_outstanding.hbs_outstanding.send_daily_payment_received_digest"
+		],
+		"0 9 * * *": [
+			"hbs_crm.hbs_crm.services.portal_sync.run_auto_portal_sync_priority"
+		],
+		"0 21 * * *": [
+			"hbs_crm.hbs_crm.services.portal_sync.run_auto_portal_sync_remaining"
 		]
 	},
 	"daily": [

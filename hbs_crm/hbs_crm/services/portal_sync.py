@@ -502,3 +502,158 @@ def sync_portal_batch_records(names) -> dict:
 		"total_fields_updated": total_fields_updated,
 		"results": results,
 	}
+
+
+def _get_priority_window(today_date=None):
+	"""Return (1st day of current month - 2, last day of current month + 2)."""
+	from frappe.utils import add_months, get_first_day, get_last_day, getdate, nowdate
+
+	ref = getdate(today_date or nowdate())
+	return get_first_day(add_months(ref, -2)), get_last_day(add_months(ref, 2))
+
+
+def _get_auto_sync_candidates(priority: bool, window_start, window_end) -> list[str]:
+	"""Return ACTIVE Hbs Tally Renewal names for 9 AM priority window or 9 PM remaining batch."""
+	date_cond = (
+		"acc_expiry_date BETWEEN %s AND %s"
+		if priority
+		else "(acc_expiry_date IS NULL OR acc_expiry_date < %s OR acc_expiry_date > %s)"
+	)
+	rows = frappe.db.sql(
+		f"""
+		SELECT name
+		FROM `tabHbs Tally Renewal`
+		WHERE COALESCE(TRIM(tally_serial), '') != ''
+		  AND UPPER(TRIM(COALESCE(crm_ref, ''))) = 'ACTIVE'
+		  AND {date_cond}
+		ORDER BY acc_expiry_date ASC, name ASC
+		""",
+		(window_start, window_end),
+	)
+	return [r[0] for r in rows]
+
+
+def _execute_auto_portal_sync(run_type: str, priority: bool, chunk_size: int = 100):
+	"""Run scheduled Tally Portal sync in chunks and record an Hbs Portal Sync Log."""
+	from frappe.utils import cint, now_datetime
+
+	window_start, window_end = _get_priority_window()
+	if not cint(frappe.db.get_single_value("Hbs CRM Settings", "enable_tally_auto_sync")):
+		log = frappe.get_doc({
+			"doctype": "Hbs Portal Sync Log",
+			"run_type": run_type,
+			"status": "Skipped",
+			"started_at": now_datetime(),
+			"completed_at": now_datetime(),
+			"window_start": window_start,
+			"window_end": window_end,
+			"summary_log": "Skipped: 'Enable Daily Auto Sync for Renewals' is disabled in Hbs CRM Settings.",
+		})
+		log.insert(ignore_permissions=True)
+		frappe.db.commit()
+		return log.name
+
+	log = frappe.get_doc({
+		"doctype": "Hbs Portal Sync Log",
+		"run_type": run_type,
+		"status": "Running",
+		"started_at": now_datetime(),
+		"window_start": window_start,
+		"window_end": window_end,
+	})
+	log.insert(ignore_permissions=True)
+	frappe.db.commit()
+
+	total = 0
+	success = 0
+	failed = 0
+	fields_updated = 0
+	detail_lines: list[str] = []
+
+	try:
+		get_tally_portal_credentials()
+		candidates = _get_auto_sync_candidates(priority, window_start, window_end)
+		total = len(candidates)
+
+		for idx in range(0, total, chunk_size):
+			chunk = candidates[idx : idx + chunk_size]
+			res = sync_portal_batch_records(chunk)
+			success += res.get("success_count", 0)
+			failed += res.get("failed_count", 0)
+			fields_updated += res.get("total_fields_updated", 0)
+			for item in res.get("results") or []:
+				serial = item.get("serial") or item.get("name")
+				company = item.get("company_name") or "-"
+				if item.get("status") == "success":
+					detail_lines.append(f"[OK] {serial} ({item.get('name')}) - {company} | {item.get('fields_updated', 0)} field(s) updated")
+				else:
+					detail_lines.append(f"[FAIL] {serial} ({item.get('name')}) - {company} | {item.get('message')}")
+
+		details_block = ("\n" + "\n".join(detail_lines)) if detail_lines else ""
+		if total == 0:
+			final_status = "Completed"
+			summary = "No eligible ACTIVE records found for this window."
+		elif failed == 0:
+			final_status = "Completed"
+			summary = f"Synced {success}/{total} records ({fields_updated} fields updated)." + details_block
+		elif success > 0:
+			final_status = "Partial"
+			summary = f"Synced {success}/{total} records, {failed} failed ({fields_updated} fields updated)." + details_block
+		else:
+			final_status = "Failed"
+			summary = f"All {failed}/{total} records failed." + details_block
+
+		frappe.db.set_value(
+			"Hbs Portal Sync Log",
+			log.name,
+			{
+				"status": final_status,
+				"completed_at": now_datetime(),
+				"total_candidates": total,
+				"success_count": success,
+				"failed_count": failed,
+				"fields_updated": fields_updated,
+				"summary_log": summary,
+			},
+		)
+		frappe.db.commit()
+		return log.name
+	except Exception as exc:
+		frappe.log_error(frappe.get_traceback(), f"Auto Portal Sync Failed ({run_type})")
+		frappe.db.set_value(
+			"Hbs Portal Sync Log",
+			log.name,
+			{
+				"status": "Failed",
+				"completed_at": now_datetime(),
+				"total_candidates": total,
+				"success_count": success,
+				"failed_count": failed,
+				"fields_updated": fields_updated,
+				"summary_log": f"Aborted with error: {exc}\n" + "\n".join(detail_lines),
+			},
+		)
+		frappe.db.commit()
+		return log.name
+
+
+def run_auto_portal_sync_priority():
+	"""9:00 AM cron: sync ACTIVE renewals expiring within [month-2 .. month+2]."""
+	frappe.enqueue(
+		"hbs_crm.hbs_crm.services.portal_sync._execute_auto_portal_sync",
+		queue="long",
+		timeout=3600,
+		run_type="9 AM Priority",
+		priority=True,
+	)
+
+
+def run_auto_portal_sync_remaining():
+	"""9:00 PM cron: sync remaining ACTIVE renewals outside the 9 AM window."""
+	frappe.enqueue(
+		"hbs_crm.hbs_crm.services.portal_sync._execute_auto_portal_sync",
+		queue="long",
+		timeout=3600,
+		run_type="9 PM Remaining",
+		priority=False,
+	)
