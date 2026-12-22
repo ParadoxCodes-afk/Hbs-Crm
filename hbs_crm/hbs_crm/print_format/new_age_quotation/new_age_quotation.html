@@ -246,7 +246,7 @@
                                 <td>DATE</td>
                                 <td style="text-align: center;">:</td>
                                 <td style="padding-left: 6px;">
-                                    {{ frappe.utils.formatdate(doc.quotation_date or frappe.utils.nowdate(), "dd-MMM-yy") }}
+                                    {{ frappe.utils.formatdate(frappe.utils.nowdate(), "dd-MMM-yy") }}
                                 </td>
                             </tr>
                         </table>

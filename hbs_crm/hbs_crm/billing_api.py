@@ -779,6 +779,8 @@ def get_billing_records(from_date=None, to_date=None):
 			"customer_name",
 			"customer_address",
 			"address_display",
+			"contact_person",
+			"contact_display",
 			"contact_mobile",
 			"contact_email",
 			"tax_id",
@@ -946,6 +948,7 @@ def get_billing_records(from_date=None, to_date=None):
 			"voucher_type": "Sales",
 			"voucher_date": str(r.get("posting_date") or ""),
 			"party_name": r.get("customer_name"),
+			"contact_person": cstr(r.get("contact_display") or r.get("contact_person") or "").strip(),
 			"address_name": "Primary" if (addr_entry.get("is_primary_address") or not addr_entry.get("address_title")) else addr_entry.get("address_title"),
 			"address": address_list,
 			"state": party_state,
@@ -1131,6 +1134,7 @@ def _process_sync_customers(data):
 			continue
 
 		gstin = cstr(row.get("gstin") or "").strip().upper()
+		contact_person = cstr(row.get("contact_person") or "").strip()
 		mobiles = _extract_valid_mobiles(row.get("mobile_no"))
 		emails = _extract_valid_emails(row.get("email"))
 		mobile_no = mobiles[0] if mobiles else ""
@@ -1209,7 +1213,7 @@ def _process_sync_customers(data):
 				)
 				addr_count += 1
 
-			if mobiles or emails:
+			if mobiles or emails or contact_person:
 				try:
 					existing_contact_names = frappe.get_all(
 						"Dynamic Link",
@@ -1225,6 +1229,8 @@ def _process_sync_customers(data):
 						) or existing_contact_names[0]
 					if matched_contact:
 						cdoc = frappe.get_doc("Contact", matched_contact)
+						if contact_person:
+							cdoc.first_name = contact_person
 						if mobiles:
 							for p in (cdoc.phone_nos or []):
 								p.is_primary_mobile_no = 1 if p.phone == mobile_no else 0
@@ -1244,7 +1250,7 @@ def _process_sync_customers(data):
 					else:
 						contact_name = _resolve_or_create_customer_contact(
 							cust.name,
-							{"contact_person": ledger_name, "party_name": ledger_name, "mobile": mobile_no, "email": email, "is_new_contact": 1},
+							{"contact_person": contact_person or ledger_name, "party_name": ledger_name, "mobile": mobile_no, "email": email, "is_new_contact": 1},
 						)
 						if contact_name and (len(mobiles) > 1 or len(emails) > 1):
 							cdoc = frappe.get_doc("Contact", contact_name)

@@ -202,11 +202,15 @@
 	frappe.hbs_owner_message.open = openSendDialog;
 
 	let canSend = null;
-	const mountButton = () => {
+	let mountTimer = null;
+	const mountButton = (attempt = 0) => {
 		if (!canSend) return;
+		clearTimeout(mountTimer);
 		const $navRight = $(".navbar-right:visible").first();
 		if ($navRight.length) {
 			if ($navRight.find("#hbs-owner-msg-btn").length) return;
+			$("#hbs-owner-msg-btn").closest("li.nav-item").remove();
+			$("#hbs-owner-msg-btn").remove();
 			const $li = $(`<li class="nav-item" id="hbs-owner-msg-btn"><a class="nav-link" href="#" title="${__("Send Instruction to Executive")}" style="font-size:15px;">📢</a></li>`);
 			$li.on("click", (e) => { e.preventDefault(); openSendDialog(); });
 			$navRight.prepend($li);
@@ -221,8 +225,12 @@
 			$actions.prepend($btn);
 			return;
 		}
+		if (attempt < 10) {
+			mountTimer = setTimeout(() => mountButton(attempt + 1), 150);
+			return;
+		}
 		if (!$("#hbs-owner-msg-btn").length) {
-			const $btn = $(`<button type="button" id="hbs-owner-msg-btn" class="btn btn-default btn-sm icon-btn" title="${__("Send Instruction to Executive")}" style="position:fixed; top:12px; right:16px; z-index:1050;">📢</button>`);
+			const $btn = $(`<button type="button" id="hbs-owner-msg-btn" class="btn btn-default btn-sm icon-btn" title="${__("Send Instruction to Executive")}" style="position:fixed; bottom:18px; right:18px; z-index:1040; box-shadow:0 4px 12px rgba(15,23,42,0.12);">📢</button>`);
 			$btn.on("click", openSendDialog);
 			$("body").append($btn);
 		}

@@ -11,6 +11,11 @@ class HbsCRMEmailSettings(Document):
 	def validate(self):
 		if self.enable_auto_email and not self.email_id:
 			frappe.throw(_("Please provide an Email ID / Username when Auto Email is enabled."))
+		if self.email_id and not self.get_password("password", raise_exception=False):
+			frappe.throw(_("Please enter Password / App Password for Email ID."))
+		sup_email = (getattr(self, "support_email_id", None) or "").strip()
+		if sup_email and not self.get_password("support_password", raise_exception=False):
+			frappe.throw(_("Please enter Support App Password for Support Email ID."))
 
 	def on_update(self):
 		if self.smtp_server and self.email_id:
@@ -35,7 +40,7 @@ class HbsCRMEmailSettings(Document):
 		email_account.enable_outgoing = 1
 		email_account.default_outgoing = 1 if is_default else 0
 
-		raw_password = self.get_password(password_field)
+		raw_password = self.get_password(password_field, raise_exception=False)
 		if raw_password:
 			email_account.password = raw_password
 
@@ -54,9 +59,9 @@ class HbsCRMEmailSettings(Document):
 		if not self.email_id:
 			frappe.throw(_("Please specify an Email ID / Username."))
 
-		password = self.get_password("password")
+		password = self.get_password("password", raise_exception=False)
 		if not password and frappe.db.exists("Hbs CRM Email Settings"):
-			password = frappe.get_doc("Hbs CRM Email Settings").get_password("password")
+			password = frappe.get_doc("Hbs CRM Email Settings").get_password("password", raise_exception=False)
 
 		if not password:
 			frappe.throw(_("Please enter your SMTP Password before testing connection."))
