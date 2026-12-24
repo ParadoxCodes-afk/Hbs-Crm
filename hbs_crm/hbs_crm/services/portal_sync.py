@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import frappe
 from frappe import _
+from frappe.utils.password import get_decrypted_password
 import requests
 from requests.adapters import HTTPAdapter
 
@@ -117,11 +118,18 @@ def build_tally_portal_url(base_url: str, apikey: str, serial: str) -> str:
 	return f"{clean_base}?apikey={apikey}&slnum={serial}"
 
 
+def _get_settings_password(fieldname: str) -> str:
+	"""Decrypt a Password field of Hbs CRM Settings ("" if unset); a plain read only returns asterisks."""
+	return (
+		get_decrypted_password("Hbs CRM Settings", "Hbs CRM Settings", fieldname, raise_exception=False) or ""
+	).strip()
+
+
 def get_tally_portal_credentials() -> tuple[str, list[str]]:
 	"""Retrieve and validate Tally Portal API credentials from Hbs CRM Settings."""
 	base_url = (frappe.db.get_single_value("Hbs CRM Settings", "tally_portal_url") or "").strip()
-	primary_key = (frappe.db.get_single_value("Hbs CRM Settings", "tally_portal_apikey") or "").strip()
-	secondary_key = (frappe.db.get_single_value("Hbs CRM Settings", "tally_portal_apikey_secondary") or "").strip()
+	primary_key = _get_settings_password("tally_portal_apikey")
+	secondary_key = _get_settings_password("tally_portal_apikey_secondary")
 
 	if not base_url:
 		frappe.throw(

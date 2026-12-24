@@ -7,3 +7,4 @@ hbs_crm.patches.cleanup_orphan_kanban_fields
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
 hbs_crm.patches.update_desktop_icon
+hbs_crm.patches.encrypt_tally_portal_api_keys
